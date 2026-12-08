@@ -1,4 +1,15 @@
-export type MuscleGroup = 
+import {
+  LocationBenchmark,
+  OverloadType,
+  PerformanceState,
+  PrType,
+  SimpleSet,
+  WeightBenchmark,
+} from '../utils/smartOverload';
+
+export type { LocationBenchmark, OverloadType, PerformanceState, PrType, SimpleSet, WeightBenchmark };
+
+export type MuscleGroup =
   | 'Biceps'
   | 'Triceps'
   | 'Shoulders'
@@ -13,11 +24,23 @@ export type SessionStatus = 'in_progress' | 'completed' | 'skipped' | 'rest';
 export interface LastPerformanceSummary {
   session_id: number;
   workout_date: string;
+  location?: string | null;
   days_ago?: number | null;
   weight_used: number;
-  sets: { set_number: number; repetitions: number }[];
+  sets: SimpleSet[];
   total_reps: number;
   last_set_reps: number | null;
+  volume_load?: number;
+  estimated_1rm?: number;
+}
+
+export interface ExercisePreviousResponse {
+  previous: LastPerformanceSummary | null;
+  personal_record: number;
+  personal_record_volume?: number;
+  personal_record_e1rm?: number;
+  weight_benchmarks?: WeightBenchmark[];
+  location_benchmarks?: LocationBenchmark[];
 }
 
 export interface Exercise {
@@ -32,6 +55,10 @@ export interface Exercise {
   times_performed?: number;
   last_performed_date?: string | null;
   personal_record_reps?: number;
+  personal_record_volume?: number;
+  personal_record_e1rm?: number;
+  weight_benchmarks?: WeightBenchmark[];
+  location_benchmarks?: LocationBenchmark[];
   last_performance?: LastPerformanceSummary | null;
 }
 
@@ -77,6 +104,8 @@ export interface ExerciseLog {
   notes?: string | null;
   sets: SetLog[];
   total_reps?: number;
+  volume_load?: number;
+  estimated_1rm?: number;
   comparison?: OverloadComparison;
 }
 
@@ -90,8 +119,10 @@ export interface WorkoutSession {
   completed_at?: string | null;
   duration_minutes?: number | null;
   status: SessionStatus;
+  location?: string | null;
   notes?: string | null;
   total_reps?: number;
+  total_volume?: number;
   total_exercises?: number;
   total_sets?: number;
   improvements?: {
@@ -110,44 +141,85 @@ export interface OverloadComparison {
   target_min_reps: number;
   target_max_reps: number;
   current_weight: number;
-  current_sets: { set_number: number; repetitions: number }[];
+  current_sets: SimpleSet[];
   current_total_reps: number;
+  current_volume?: number;
+  current_e1rm?: number;
   previous_weight?: number;
   previous_date?: string;
-  previous_sets?: { set_number: number; repetitions: number }[];
+  previous_location?: string | null;
+  previous_sets?: SimpleSet[];
   previous_total_reps?: number;
   previous_last_set_reps?: number;
+  previous_volume?: number;
+  previous_e1rm?: number;
   weight_difference?: number;
   rep_difference?: number;
   rep_percentage_change?: number;
-  performance_state: 'improved' | 'maintained' | 'decreased' | 'first_time';
+  volume_difference?: number;
+  volume_percentage_change?: number;
+  e1rm_difference?: number;
+  e1rm_percentage_change?: number;
+  performance_state: PerformanceState;
+  overload_type?: OverloadType;
+  verdict_label?: string;
+  verdict_detail?: string;
+  compared_against?: 'previous' | 'same_weight' | 'baseline';
+  same_weight_previous?: {
+    workout_date: string;
+    total_reps: number;
+    best_total_reps: number;
+    sets: SimpleSet[];
+    rep_difference: number;
+  } | null;
   target_state: 'progressing' | 'approaching' | 'target_achieved' | 'exceeded';
   is_personal_record: boolean;
+  is_strength_pr?: boolean;
+  is_volume_pr?: boolean;
+  is_weight_rep_pr?: boolean;
+  pr_type?: PrType;
   personal_record_reps: number;
+  personal_record_volume?: number;
+  personal_record_e1rm?: number;
 }
 
 export interface ExerciseStats {
   exercise: Exercise;
   total_sessions_performed: number;
   personal_record_total_reps: number;
+  personal_record_volume?: number;
+  personal_record_e1rm?: number;
   latest_performance?: {
     date: string;
     weight: number;
+    location?: string | null;
     total_reps: number;
-    sets: { set_number: number; repetitions: number }[];
+    volume_load?: number;
+    estimated_1rm?: number;
+    sets: SimpleSet[];
   };
   previous_performance?: {
     date: string;
     weight: number;
+    location?: string | null;
     total_reps: number;
-    sets: { set_number: number; repetitions: number }[];
+    volume_load?: number;
+    estimated_1rm?: number;
+    sets: SimpleSet[];
   };
+  latest_comparison?: OverloadComparison | null;
+  weight_benchmarks?: WeightBenchmark[];
+  location_benchmarks?: LocationBenchmark[];
+  locations?: string[];
   history: {
     session_id: number;
     date: string;
     weight_used: number;
-    sets: { set_number: number; repetitions: number }[];
+    location?: string | null;
+    sets: SimpleSet[];
     total_reps: number;
+    volume_load?: number;
+    estimated_1rm?: number;
   }[];
 }
 
@@ -174,6 +246,7 @@ export interface DashboardSummary {
     workouts_this_month: number;
     current_streak: number;
     total_repetitions: number;
+    total_volume?: number;
     total_personal_records: number;
     last_workout?: {
       id: number;
@@ -195,12 +268,15 @@ export interface DashboardSummary {
   monthly_volume: {
     month: string;
     total_reps: number;
+    total_volume?: number;
     workouts_count: number;
   }[];
   recent_rep_trends: {
     id: number;
     date: string;
     workout_type: string;
+    location?: string | null;
     total_reps: number;
+    total_volume?: number;
   }[];
 }

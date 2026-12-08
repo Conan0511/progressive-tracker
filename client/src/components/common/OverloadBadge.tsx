@@ -1,6 +1,7 @@
 import React from 'react';
 import { TrendingUp, TrendingDown, Minus, Trophy, Target, Sparkles } from 'lucide-react';
 import { OverloadComparison } from '../../types';
+import { formatWeight } from '../../utils/smartOverload';
 
 interface OverloadBadgeProps {
   comparison?: OverloadComparison | null;
@@ -10,42 +11,81 @@ interface OverloadBadgeProps {
 export const OverloadBadge: React.FC<OverloadBadgeProps> = ({ comparison, compact = false }) => {
   if (!comparison) return null;
 
-  const { performance_state, rep_difference, rep_percentage_change, is_personal_record, target_state } = comparison;
+  const {
+    performance_state,
+    rep_difference,
+    rep_percentage_change,
+    verdict_label,
+    verdict_detail,
+    is_personal_record,
+    is_strength_pr,
+    is_volume_pr,
+    is_weight_rep_pr,
+    current_weight,
+    target_state,
+  } = comparison;
+
+  const prLabel = is_strength_pr
+    ? 'Strength PR'
+    : is_volume_pr
+      ? 'Volume PR'
+      : is_weight_rep_pr
+        ? `PR @ ${formatWeight(current_weight)} kg`
+        : 'New PR';
+
+  const improvedLabel =
+    verdict_label ||
+    (rep_difference !== undefined && rep_difference >= 0 ? `+${rep_difference} reps` : 'Overloaded');
+
+  const decreasedLabel =
+    verdict_label || (rep_difference !== undefined ? `${rep_difference} reps` : 'Decreased');
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {/* Personal Record Badge */}
+      {/* Smart Personal Record Badge */}
       {is_personal_record && (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/35">
           <Trophy className="w-3.5 h-3.5 text-amber-400" />
-          <span>New PR</span>
+          <span>{prLabel}</span>
         </span>
       )}
 
-      {/* Rep Progression State */}
-      {performance_state === 'improved' && rep_difference !== undefined && (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-950/60 text-emerald-300 border border-emerald-600/45 font-mono-numbers">
+      {/* Smart Overload State */}
+      {performance_state === 'improved' && (
+        <span
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-950/60 text-emerald-300 border border-emerald-600/45 font-mono-numbers"
+          title={verdict_detail}
+        >
           <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
-          <span>+{rep_difference} reps</span>
-          {!compact && rep_percentage_change !== undefined && (
-            <span className="text-xs text-emerald-400/90 font-normal">
-              (+{rep_percentage_change}%)
-            </span>
-          )}
+          <span>{improvedLabel}</span>
+          {!compact &&
+            comparison.overload_type === 'rep_overload' &&
+            rep_percentage_change !== undefined &&
+            rep_percentage_change > 0 && (
+              <span className="text-xs text-emerald-400/90 font-normal">
+                (+{rep_percentage_change}%)
+              </span>
+            )}
         </span>
       )}
 
       {performance_state === 'maintained' && (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-tracker-surfaceLight text-tracker-textMuted border border-tracker-border">
+        <span
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-tracker-surfaceLight text-tracker-textMuted border border-tracker-border"
+          title={verdict_detail}
+        >
           <Minus className="w-3.5 h-3.5 text-tracker-accent" />
-          <span>Matched last</span>
+          <span>{verdict_label || 'Matched last'}</span>
         </span>
       )}
 
-      {performance_state === 'decreased' && rep_difference !== undefined && (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-stone-900/60 text-stone-300 border border-stone-600/40 font-mono-numbers">
+      {performance_state === 'decreased' && (
+        <span
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-stone-900/60 text-stone-300 border border-stone-600/40 font-mono-numbers"
+          title={verdict_detail}
+        >
           <TrendingDown className="w-3.5 h-3.5 text-stone-400" />
-          <span>{rep_difference} reps</span>
+          <span>{decreasedLabel}</span>
         </span>
       )}
 

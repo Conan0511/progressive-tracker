@@ -32,7 +32,7 @@ export function createSettingsRouter(db: DbClient): Router {
            WHERE wt.user_id = ?`,
           [userId]
         ),
-        db.queryAll('SELECT id, template_id, workout_type, workout_date, started_at, completed_at, duration_minutes, status, notes, created_at FROM workout_sessions WHERE user_id = ?', [userId]),
+        db.queryAll('SELECT id, template_id, workout_type, workout_date, started_at, completed_at, duration_minutes, status, location, notes, created_at FROM workout_sessions WHERE user_id = ?', [userId]),
         db.queryAll(
           `SELECT el.id, el.session_id, el.exercise_id, el.weight_used, el.exercise_order, el.notes
            FROM exercise_logs el
@@ -191,8 +191,8 @@ export function createSettingsRouter(db: DbClient): Router {
               ? templateIdMap.get(Number(ws.template_id)) ?? null
               : null;
           const inserted = await tx.queryOne<{ id: number }>(
-            `INSERT INTO workout_sessions (user_id, template_id, workout_type, workout_date, started_at, completed_at, duration_minutes, status, notes, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO workout_sessions (user_id, template_id, workout_type, workout_date, started_at, completed_at, duration_minutes, status, location, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING id`,
             [
               userId,
@@ -203,6 +203,7 @@ export function createSettingsRouter(db: DbClient): Router {
               ws.completed_at ?? null,
               ws.duration_minutes ?? 0,
               ws.status,
+              ws.location ?? null,
               ws.notes ?? null,
               ws.created_at || new Date().toISOString(),
             ]
@@ -267,6 +268,7 @@ export function createSettingsRouter(db: DbClient): Router {
         `SELECT 
           ws.workout_date,
           ws.workout_type,
+          ws.location,
           ws.duration_minutes,
           ws.status,
           e.name as exercise_name,
@@ -286,6 +288,7 @@ export function createSettingsRouter(db: DbClient): Router {
       const headers = [
         'Date',
         'Workout Type',
+        'Location',
         'Duration (min)',
         'Status',
         'Exercise',
@@ -300,6 +303,7 @@ export function createSettingsRouter(db: DbClient): Router {
         const line = [
           `"${r.workout_date || ''}"`,
           `"${r.workout_type || ''}"`,
+          `"${(r.location || '').replace(/"/g, '""')}"`,
           r.duration_minutes || 0,
           `"${r.status || ''}"`,
           `"${(r.exercise_name || '').replace(/"/g, '""')}"`,

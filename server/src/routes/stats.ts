@@ -85,8 +85,10 @@ export function createStatsRouter(db: DbClient): Router {
              WHERE user_id = ? AND status IN ('completed', 'rest') AND workout_date LIKE ?`,
             [userId, `${currentMonthPrefix}%`]
           ),
-          db.queryOne<{ total: number }>(
-            `SELECT COALESCE(SUM(sl.repetitions), 0) as total
+          db.queryOne<{ total: number; total_volume: number }>(
+            `SELECT
+               COALESCE(SUM(sl.repetitions), 0) as total,
+               COALESCE(SUM(sl.repetitions * el.weight_used), 0) as total_volume
              FROM set_logs sl
              JOIN exercise_logs el ON sl.exercise_log_id = el.id
              JOIN workout_sessions ws ON el.session_id = ws.id
@@ -113,6 +115,7 @@ export function createStatsRouter(db: DbClient): Router {
       const totalWorkouts = Number(totalWorkoutsRow?.count || 0);
       const monthWorkouts = Number(monthWorkoutsRow?.count || 0);
       const totalRepsAllTime = Number(totalRepsRow?.total || 0);
+      const totalVolumeAllTime = Math.round(Number(totalRepsRow?.total_volume || 0) * 10) / 10;
 
       // Streak calculation
       let currentStreak = 0;
@@ -151,11 +154,9 @@ export function createStatsRouter(db: DbClient): Router {
       const exerciseSnapshots = await Promise.all(
         exercisesAll.map(async (ex) => {
           const exId = Number(ex.id);
-          const [pr, prev] = await Promise.all([
-            OverloadService.getPersonalRecord(db, userId, exId),
-            OverloadService.getPreviousPerformance(db, userId, exId),
-          ]);
-          if (pr > 0) {
+          const intel = await OverloadService.getExerciseIntelligence(db, userId, exId);
+          const prev = intel.previous;
+          if (intel.bestReps > 0 || intel.bestE1RM > 0) {
             totalPersonalRecords++;
           }
           return {
@@ -165,16 +166,23 @@ export function createStatsRouter(db: DbClient): Router {
             target_min_reps: Number(ex.target_min_reps),
             target_max_reps: Number(ex.target_max_reps),
             times_performed: Number(ex.times_performed || 0),
-            personal_record_reps: pr,
+            personal_record_reps: intel.bestReps,
+            personal_record_volume: intel.bestVolume,
+            personal_record_e1rm: intel.bestE1RM,
+            weight_benchmarks: intel.weightBenchmarks,
+            location_benchmarks: intel.locationBenchmarks,
             last_performance: prev
               ? {
                   session_id: prev.session_id,
                   workout_date: prev.workout_date,
+                  location: prev.location ?? null,
                   days_ago: getDaysSince(prev.workout_date),
                   weight_used: prev.weight_used,
                   sets: prev.sets,
                   total_reps: prev.total_reps,
                   last_set_reps: prev.last_set_reps,
+                  volume_load: prev.volume_load,
+                  estimated_1rm: prev.estimated_1rm,
                 }
               : null,
           };
@@ -231,12 +239,13 @@ export function createStatsRouter(db: DbClient): Router {
         })
       );
 
-      // 4. Recent Activity (last 10 sessions for rich cadence + recent list)
+      // 4. Recent Activity (last 14 sessions for rich cadence + recent list)
       const recentSessionsRaw = await db.queryAll<any>(
         `SELECT 
           ws.*,
           wt.name as template_name,
           COALESCE(SUM(sl.repetitions), 0) as total_reps,
+          COALESCE(SUM(sl.repetitions * el.weight_used), 0) as total_volume,
           COUNT(DISTINCT el.id) as total_exercises,
           COUNT(sl.id) as total_sets
         FROM workout_sessions ws
@@ -255,7 +264,9 @@ export function createStatsRouter(db: DbClient): Router {
         id: Number(s.id),
         template_id: s.template_id !== null ? Number(s.template_id) : null,
         duration_minutes: Number(s.duration_minutes || 0),
+        location: s.location || null,
         total_reps: Number(s.total_reps || 0),
+        total_volume: Math.round(Number(s.total_volume || 0) * 10) / 10,
         total_exercises: Number(s.total_exercises || 0),
         total_sets: Number(s.total_sets || 0),
       }));
@@ -317,7 +328,8 @@ export function createStatsRouter(db: DbClient): Router {
         `SELECT 
           substr(ws.workout_date, 1, 7) as month,
           COUNT(DISTINCT ws.id) as workouts_count,
-          COALESCE(SUM(sl.repetitions), 0) as total_reps
+          COALESCE(SUM(sl.repetitions), 0) as total_reps,
+          COALESCE(SUM(sl.repetitions * el.weight_used), 0) as total_volume
          FROM workout_sessions ws
          LEFT JOIN exercise_logs el ON el.session_id = ws.id
          LEFT JOIN set_logs sl ON sl.exercise_log_id = el.id
@@ -330,21 +342,24 @@ export function createStatsRouter(db: DbClient): Router {
         month: m.month,
         workouts_count: Number(m.workouts_count || 0),
         total_reps: Number(m.total_reps || 0),
+        total_volume: Math.round(Number(m.total_volume || 0) * 10) / 10,
       }));
 
-      // 7. Recent rep trends (latest 15 completed workouts in chronological order)
+      // 7. Recent rep & volume trends (latest 15 completed workouts in chronological order)
       const recentRepTrendsRaw = await db.queryAll<any>(
         `SELECT * FROM (
           SELECT 
             ws.id,
             ws.workout_date,
             ws.workout_type,
-            COALESCE(SUM(sl.repetitions), 0) as total_reps
+            ws.location,
+            COALESCE(SUM(sl.repetitions), 0) as total_reps,
+            COALESCE(SUM(sl.repetitions * el.weight_used), 0) as total_volume
           FROM workout_sessions ws
           JOIN exercise_logs el ON el.session_id = ws.id
           JOIN set_logs sl ON sl.exercise_log_id = el.id
           WHERE ws.user_id = ? AND ws.status = 'completed'
-          GROUP BY ws.id, ws.workout_date, ws.workout_type
+          GROUP BY ws.id, ws.workout_date, ws.workout_type, ws.location
           ORDER BY ws.workout_date DESC, ws.id DESC
           LIMIT 15
         ) sub
@@ -356,7 +371,9 @@ export function createStatsRouter(db: DbClient): Router {
         date: r.workout_date,
         workout_date: r.workout_date,
         workout_type: r.workout_type,
+        location: r.location || null,
         total_reps: Number(r.total_reps || 0),
+        total_volume: Math.round(Number(r.total_volume || 0) * 10) / 10,
       }));
 
       res.json({
@@ -385,6 +402,7 @@ export function createStatsRouter(db: DbClient): Router {
           workouts_this_month: monthWorkouts,
           current_streak: currentStreak,
           total_repetitions: totalRepsAllTime,
+          total_volume: totalVolumeAllTime,
           total_personal_records: totalPersonalRecords,
           last_workout: lastTrainingSession
             ? {

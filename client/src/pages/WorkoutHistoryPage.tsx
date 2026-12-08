@@ -9,7 +9,8 @@ import {
   ChevronRight, 
   Filter,
   CheckCircle2,
-  Trophy
+  Trophy,
+  MapPin
 } from 'lucide-react';
 import { api } from '../services/api';
 import { WorkoutSession } from '../types';
@@ -28,6 +29,8 @@ export const WorkoutHistoryPage: React.FC<WorkoutHistoryPageProps> = ({ onStartW
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedType, setSelectedType] = useState<string>('All');
+  const [selectedLocation, setSelectedLocation] = useState<string>('All');
+  const [locations, setLocations] = useState<string[]>(['All']);
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
   const [workoutTypes, setWorkoutTypes] = useState<string[]>(['All', 'Arms', 'Back', 'Legs', 'Custom', 'Rest']);
 
@@ -36,14 +39,19 @@ export const WorkoutHistoryPage: React.FC<WorkoutHistoryPageProps> = ({ onStartW
       setLoading(true);
       const data = await api.getWorkouts({
         type: selectedType !== 'All' ? selectedType : undefined,
+        location: selectedLocation !== 'All' ? selectedLocation : undefined,
       });
       setSessions(data);
-      if (selectedType === 'All') {
+      if (selectedType === 'All' && selectedLocation === 'All') {
         const discovered = Array.from(new Set(data.map(s => s.workout_type).filter(Boolean)));
         setWorkoutTypes(prev => {
           const merged = new Set([...prev, ...discovered]);
           return Array.from(merged);
         });
+        const discoveredLocs = Array.from(
+          new Set(data.map(s => s.location?.trim()).filter((loc): loc is string => Boolean(loc)))
+        ).sort();
+        setLocations(['All', ...discoveredLocs]);
       }
     } catch (err) {
       console.error('Failed to load workouts:', err);
@@ -54,7 +62,7 @@ export const WorkoutHistoryPage: React.FC<WorkoutHistoryPageProps> = ({ onStartW
 
   useEffect(() => {
     loadHistory();
-  }, [selectedType]);
+  }, [selectedType, selectedLocation]);
 
   const totalRepsVolume = sessions.reduce((sum, s) => sum + (s.total_reps || 0), 0);
   const totalWorkoutsCount = sessions.filter(s => s.workout_type.toLowerCase() !== 'rest').length;
@@ -106,6 +114,26 @@ export const WorkoutHistoryPage: React.FC<WorkoutHistoryPageProps> = ({ onStartW
             Showing <strong className="text-tracker-text">{sessions.length}</strong> sessions
           </div>
         </div>
+
+        {locations.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-3 mt-3 border-t border-tracker-border/50">
+            <MapPin className="w-3.5 h-3.5 text-tracker-accent mr-0.5" />
+            <span className="text-xs text-tracker-textDim font-bold uppercase tracking-wider mr-1">Spot:</span>
+            {locations.map((loc) => (
+              <button
+                key={loc}
+                onClick={() => setSelectedLocation(loc)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  selectedLocation === loc
+                    ? 'bg-tracker-accent/20 text-tracker-accent border border-tracker-accent/50 font-bold'
+                    : 'bg-tracker-bg text-tracker-textMuted hover:text-tracker-text border border-tracker-border/60'
+                }`}
+              >
+                {loc}
+              </button>
+            ))}
+          </div>
+        )}
       </Card>
 
       {/* Sessions List */}
@@ -137,13 +165,19 @@ export const WorkoutHistoryPage: React.FC<WorkoutHistoryPageProps> = ({ onStartW
                     </div>
 
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-display text-base font-semibold text-tracker-text">
                           {session.workout_type} Session
                         </h3>
                         <Badge variant={isRest ? 'default' : 'gold'} size="sm">
                           {session.status}
                         </Badge>
+                        {session.location && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-tracker-accent/15 border border-tracker-accent/35 text-[11px] font-semibold text-tracker-accent">
+                            <MapPin className="w-3 h-3" />
+                            {session.location}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3 mt-1 text-xs text-tracker-textMuted font-mono-numbers">
@@ -165,10 +199,12 @@ export const WorkoutHistoryPage: React.FC<WorkoutHistoryPageProps> = ({ onStartW
                     {!isRest ? (
                       <div className="text-left sm:text-right">
                         <p className="font-display text-base font-bold text-tracker-text font-mono-numbers">
-                          {session.total_reps || 0} reps
+                          {session.total_volume && session.total_volume > 0
+                            ? `${session.total_volume.toLocaleString()} kg`
+                            : `${session.total_reps || 0} reps`}
                         </p>
                         <p className="text-xs text-tracker-textMuted font-mono-numbers">
-                          {session.total_exercises || 0} exercises · {session.total_sets || 0} sets
+                          {session.total_reps || 0} reps · {session.total_exercises || 0} ex · {session.total_sets || 0} sets
                         </p>
                       </div>
                     ) : (

@@ -44,10 +44,8 @@ export function createExercisesRouter(db: DbClient): Router {
       const result = await Promise.all(
         exercises.map(async (ex) => {
           const exId = Number(ex.id);
-          const [pr, previous] = await Promise.all([
-            OverloadService.getPersonalRecord(db, userId, exId),
-            OverloadService.getPreviousPerformance(db, userId, exId),
-          ]);
+          const intel = await OverloadService.getExerciseIntelligence(db, userId, exId);
+          const previous = intel.previous;
           return {
             ...ex,
             id: exId,
@@ -55,15 +53,22 @@ export function createExercisesRouter(db: DbClient): Router {
             target_min_reps: Number(ex.target_min_reps),
             target_max_reps: Number(ex.target_max_reps),
             times_performed: Number(ex.times_performed || 0),
-            personal_record_reps: pr,
+            personal_record_reps: intel.bestReps,
+            personal_record_volume: intel.bestVolume,
+            personal_record_e1rm: intel.bestE1RM,
+            weight_benchmarks: intel.weightBenchmarks,
+            location_benchmarks: intel.locationBenchmarks,
             last_performance: previous
               ? {
                   session_id: previous.session_id,
                   workout_date: previous.workout_date,
+                  location: previous.location ?? null,
                   weight_used: previous.weight_used,
                   sets: previous.sets,
                   total_reps: previous.total_reps,
                   last_set_reps: previous.last_set_reps,
+                  volume_load: previous.volume_load,
+                  estimated_1rm: previous.estimated_1rm,
                 }
               : null,
           };
@@ -82,15 +87,19 @@ export function createExercisesRouter(db: DbClient): Router {
       const userId = getReqUserId(req);
       const id = parseInt(String(req.params.id), 10);
       const range = req.query.range ? parseInt(req.query.range as string, 10) : undefined;
+      const location =
+        typeof req.query.location === 'string' && req.query.location !== 'All'
+          ? req.query.location
+          : undefined;
 
-      const stats = await OverloadService.getExerciseStats(db, userId, id, range);
+      const stats = await OverloadService.getExerciseStats(db, userId, id, range, location);
       res.json(stats);
     } catch (err: any) {
       res.status(404).json({ error: err.message });
     }
   });
 
-  // GET previous performance for an exercise
+  // GET previous performance, PRs, and smart weight/location benchmarks for an exercise
   router.get('/:id/previous', async (req: Request, res: Response) => {
     try {
       const userId = getReqUserId(req);
@@ -107,11 +116,15 @@ export function createExercisesRouter(db: DbClient): Router {
         return res.status(404).json({ error: 'Exercise not found.' });
       }
 
-      const [previous, pr] = await Promise.all([
-        OverloadService.getPreviousPerformance(db, userId, id, beforeSessionId),
-        OverloadService.getPersonalRecord(db, userId, id, beforeSessionId),
-      ]);
-      res.json({ previous, personal_record: pr });
+      const intel = await OverloadService.getExerciseIntelligence(db, userId, id, beforeSessionId);
+      res.json({
+        previous: intel.previous,
+        personal_record: intel.bestReps,
+        personal_record_volume: intel.bestVolume,
+        personal_record_e1rm: intel.bestE1RM,
+        weight_benchmarks: intel.weightBenchmarks,
+        location_benchmarks: intel.locationBenchmarks,
+      });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS workout_sessions (
   completed_at TEXT,
   duration_minutes INTEGER DEFAULT 0,
   status TEXT NOT NULL CHECK(status IN ('in_progress', 'completed', 'skipped', 'rest')),
+  location TEXT,
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -158,6 +159,7 @@ CREATE TABLE IF NOT EXISTS workout_sessions (
   completed_at TEXT,
   duration_minutes INTEGER DEFAULT 0,
   status TEXT NOT NULL CHECK(status IN ('in_progress', 'completed', 'skipped', 'rest')),
+  location TEXT,
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS')
 );
@@ -262,6 +264,9 @@ async function migrateSqliteToMultiUser(db: DbClient): Promise<void> {
       'ALTER TABLE workout_sessions ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1;'
     );
   }
+  if (!sessColNames.has('location')) {
+    await db.execRaw('ALTER TABLE workout_sessions ADD COLUMN location TEXT;');
+  }
 
   await db.execRaw(`
     CREATE INDEX IF NOT EXISTS idx_sessions_date ON workout_sessions(workout_date);
@@ -297,6 +302,7 @@ async function migratePostgresToMultiUser(db: DbClient): Promise<void> {
     ALTER TABLE scheduled_workouts ADD COLUMN IF NOT EXISTS user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id) ON DELETE CASCADE;
     ALTER TABLE exercises ADD COLUMN IF NOT EXISTS user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id) ON DELETE CASCADE;
     ALTER TABLE workout_sessions ADD COLUMN IF NOT EXISTS user_id INTEGER NOT NULL DEFAULT 1 REFERENCES users(id) ON DELETE CASCADE;
+    ALTER TABLE workout_sessions ADD COLUMN IF NOT EXISTS location TEXT;
 
     ALTER TABLE workout_templates DROP CONSTRAINT IF EXISTS workout_templates_name_key;
     ALTER TABLE scheduled_workouts DROP CONSTRAINT IF EXISTS scheduled_workouts_cycle_order_key;

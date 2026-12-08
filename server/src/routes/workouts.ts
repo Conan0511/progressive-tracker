@@ -10,13 +10,14 @@ export function createWorkoutsRouter(db: DbClient): Router {
   router.get('/', async (req: Request, res: Response) => {
     try {
       const userId = getReqUserId(req);
-      const { type, status, limit, offset } = req.query;
+      const { type, status, location, limit, offset } = req.query;
 
       let query = `
         SELECT 
           ws.*,
           wt.name as template_name,
           COALESCE(SUM(sl.repetitions), 0) as total_reps,
+          COALESCE(SUM(sl.repetitions * el.weight_used), 0) as total_volume,
           COUNT(DISTINCT el.id) as total_exercises,
           COUNT(sl.id) as total_sets
         FROM workout_sessions ws
@@ -37,6 +38,11 @@ export function createWorkoutsRouter(db: DbClient): Router {
         params.push(status);
       }
 
+      if (location && typeof location === 'string' && location !== 'All') {
+        query += ` AND LOWER(COALESCE(ws.location, '')) = LOWER(?)`;
+        params.push(location);
+      }
+
       query += ` GROUP BY ws.id, wt.name ORDER BY ws.workout_date DESC, ws.id DESC`;
 
       if (limit) {
@@ -54,7 +60,9 @@ export function createWorkoutsRouter(db: DbClient): Router {
         id: Number(s.id),
         template_id: s.template_id !== null ? Number(s.template_id) : null,
         duration_minutes: Number(s.duration_minutes || 0),
+        location: s.location || null,
         total_reps: Number(s.total_reps || 0),
+        total_volume: Math.round(Number(s.total_volume || 0) * 10) / 10,
         total_exercises: Number(s.total_exercises || 0),
         total_sets: Number(s.total_sets || 0),
       }));
@@ -96,6 +104,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
       );
 
       let sessionTotalReps = 0;
+      let sessionTotalVolume = 0;
       let sessionTotalSets = 0;
       let improvedCount = 0;
       let maintainedCount = 0;
@@ -119,6 +128,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
         sessionTotalSets += sets.length;
         const totalReps = sets.reduce((sum, s) => sum + s.repetitions, 0);
         sessionTotalReps += totalReps;
+        sessionTotalVolume += totalReps * Number(log.weight_used);
 
         const comparison = await OverloadService.analyzeExercisePerformance(
           db,
@@ -144,6 +154,8 @@ export function createWorkoutsRouter(db: DbClient): Router {
           exercise_order: Number(log.exercise_order),
           sets,
           total_reps: totalReps,
+          volume_load: comparison.current_volume,
+          estimated_1rm: comparison.current_e1rm,
           comparison,
         });
       }
@@ -153,7 +165,9 @@ export function createWorkoutsRouter(db: DbClient): Router {
         id: Number(session.id),
         template_id: session.template_id !== null ? Number(session.template_id) : null,
         duration_minutes: Number(session.duration_minutes || 0),
+        location: session.location || null,
         total_reps: sessionTotalReps,
+        total_volume: Math.round(sessionTotalVolume * 10) / 10,
         total_sets: sessionTotalSets,
         total_exercises: enrichedLogs.length,
         improvements: {
@@ -205,6 +219,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
         completed_at,
         duration_minutes,
         status,
+        location,
         notes,
         exercise_logs,
       } = req.body;
@@ -214,12 +229,14 @@ export function createWorkoutsRouter(db: DbClient): Router {
       }
 
       const sessionStatus = status || 'completed';
+      const normalizedLocation =
+        typeof location === 'string' && location.trim().length > 0 ? location.trim() : null;
 
       const newSessionId = await db.transaction(async (tx) => {
         const insertedSession = await tx.queryOne<{ id: number }>(
           `INSERT INTO workout_sessions (
-             user_id, template_id, workout_type, workout_date, started_at, completed_at, duration_minutes, status, notes
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             user_id, template_id, workout_type, workout_date, started_at, completed_at, duration_minutes, status, location, notes
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            RETURNING id`,
           [
             userId,
@@ -230,6 +247,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
             completed_at || new Date().toISOString(),
             duration_minutes || 0,
             sessionStatus,
+            normalizedLocation,
             notes || null,
           ]
         );
@@ -290,9 +308,13 @@ export function createWorkoutsRouter(db: DbClient): Router {
         completed_at,
         duration_minutes,
         status,
+        location,
         notes,
         exercise_logs,
       } = req.body;
+
+      const normalizedLocation =
+        typeof location === 'string' && location.trim().length > 0 ? location.trim() : null;
 
       const owned = await db.queryOne<{ id: number }>(
         'SELECT id FROM workout_sessions WHERE id = ? AND user_id = ?',
@@ -305,7 +327,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
       await db.transaction(async (tx) => {
         await tx.execute(
           `UPDATE workout_sessions
-           SET template_id = ?, workout_type = ?, workout_date = ?, started_at = ?, completed_at = ?, duration_minutes = ?, status = ?, notes = ?
+           SET template_id = ?, workout_type = ?, workout_date = ?, started_at = ?, completed_at = ?, duration_minutes = ?, status = ?, location = ?, notes = ?
            WHERE id = ? AND user_id = ?`,
           [
             template_id || null,
@@ -315,6 +337,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
             completed_at || null,
             duration_minutes || 0,
             status || 'completed',
+            normalizedLocation,
             notes || null,
             id,
             userId,

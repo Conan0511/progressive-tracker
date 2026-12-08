@@ -1,9 +1,30 @@
 import { DbClient } from '../db/types';
 import { OverloadComparison, MuscleGroup, ExerciseStats } from '../types';
 import { getDateStringDaysAgo } from '../utils/date';
+import {
+  calculateExerciseMetrics,
+  evaluateSmartOverload,
+  LocationBenchmark,
+  PerformanceSnapshot,
+  SimpleSet,
+  WeightBenchmark,
+} from './smartOverload';
+
+interface RawLogEntry {
+  session_id: number;
+  workout_date: string;
+  location: string | null;
+  exercise_log_id: number;
+  weight_used: number;
+  sets: SimpleSet[];
+  total_reps: number;
+  last_set_reps: number | null;
+  volume_load: number;
+  estimated_1rm: number;
+}
 
 /**
- * Service handling all progressive overload calculations and history analytics,
+ * Service handling all smart progressive overload calculations and history analytics,
  * strictly scoped to an authenticated user_id for multi-user isolation.
  */
 export class OverloadService {
@@ -20,17 +41,26 @@ export class OverloadService {
     return row || null;
   }
 
-  static async getPreviousPerformance(
+  /**
+   * Fetches all completed logs for an exercise (optionally before a session boundary and/or since rangeDays),
+   * hydrated with sets, volume load, and Epley estimated 1RM in a single batched set query.
+   */
+  private static async getExerciseLogsChronological(
     db: DbClient,
     userId: number,
     exerciseId: number,
-    beforeSessionId?: number
-  ) {
-    const boundary = await this.getSessionBoundary(db, userId, beforeSessionId);
+    options?: {
+      beforeSessionId?: number;
+      rangeDays?: number;
+      location?: string;
+    }
+  ): Promise<RawLogEntry[]> {
+    const boundary = await this.getSessionBoundary(db, userId, options?.beforeSessionId);
     let query = `
       SELECT 
         ws.id as session_id,
         ws.workout_date,
+        ws.location,
         el.id as exercise_log_id,
         el.weight_used
       FROM exercise_logs el
@@ -46,42 +76,173 @@ export class OverloadService {
       params.push(boundary.workout_date, boundary.workout_date, boundary.id);
     }
 
-    query += ` ORDER BY ws.workout_date DESC, ws.id DESC LIMIT 1`;
+    if (options?.rangeDays && options.rangeDays > 0) {
+      query += ` AND ws.workout_date >= ?`;
+      params.push(getDateStringDaysAgo(options.rangeDays));
+    }
 
-    const latestLog = await db.queryOne<{
+    if (options?.location && options.location !== 'All') {
+      query += ` AND LOWER(COALESCE(ws.location, '')) = LOWER(?)`;
+      params.push(options.location);
+    }
+
+    query += ` ORDER BY ws.workout_date ASC, ws.id ASC`;
+
+    const logs = await db.queryAll<{
       session_id: number;
       workout_date: string;
+      location: string | null;
       exercise_log_id: number;
       weight_used: number;
     }>(query, params);
 
-    if (!latestLog) return null;
+    if (logs.length === 0) return [];
 
-    const sets = await db.queryAll<{ set_number: number; repetitions: number }>(
-      `SELECT set_number, repetitions 
-       FROM set_logs 
-       WHERE exercise_log_id = ? 
-       ORDER BY set_number ASC`,
-      [latestLog.exercise_log_id]
+    const logIds = logs.map((l) => Number(l.exercise_log_id));
+    const placeholders = logIds.map(() => '?').join(', ');
+    const allSets = await db.queryAll<{
+      exercise_log_id: number;
+      set_number: number;
+      repetitions: number;
+    }>(
+      `SELECT exercise_log_id, set_number, repetitions
+       FROM set_logs
+       WHERE exercise_log_id IN (${placeholders})
+       ORDER BY exercise_log_id ASC, set_number ASC`,
+      logIds
     );
 
-    const normalizedSets = sets.map((s) => ({
-      set_number: Number(s.set_number),
-      repetitions: Number(s.repetitions),
-    }));
+    const setsByLog = new Map<number, SimpleSet[]>();
+    for (const s of allSets) {
+      const logId = Number(s.exercise_log_id);
+      const list = setsByLog.get(logId) || [];
+      list.push({
+        set_number: Number(s.set_number),
+        repetitions: Number(s.repetitions),
+      });
+      setsByLog.set(logId, list);
+    }
 
-    const totalReps = normalizedSets.reduce((sum, s) => sum + s.repetitions, 0);
-    const lastSetReps =
-      normalizedSets.length > 0 ? normalizedSets[normalizedSets.length - 1].repetitions : null;
+    return logs.map((log) => {
+      const logId = Number(log.exercise_log_id);
+      const weight = Number(log.weight_used);
+      const sets = setsByLog.get(logId) || [];
+      const metrics = calculateExerciseMetrics(weight, sets);
+      const lastSetReps = sets.length > 0 ? sets[sets.length - 1].repetitions : null;
+
+      return {
+        session_id: Number(log.session_id),
+        workout_date: log.workout_date,
+        location: log.location || null,
+        exercise_log_id: logId,
+        weight_used: weight,
+        sets,
+        total_reps: metrics.total_reps,
+        last_set_reps: lastSetReps,
+        volume_load: metrics.volume_load,
+        estimated_1rm: metrics.estimated_1rm,
+      };
+    });
+  }
+
+  private static computeBenchmarksFromLogs(logs: RawLogEntry[]) {
+    let bestReps = 0;
+    let bestVolume = 0;
+    let bestE1RM = 0;
+
+    const weightMap = new Map<number, WeightBenchmark>();
+    const locationMap = new Map<string, LocationBenchmark>();
+
+    for (const log of logs) {
+      if (log.total_reps > bestReps) bestReps = log.total_reps;
+      if (log.volume_load > bestVolume) bestVolume = log.volume_load;
+      if (log.estimated_1rm > bestE1RM) bestE1RM = log.estimated_1rm;
+
+      const weightKey = Math.round(log.weight_used * 100) / 100;
+      const existingWeight = weightMap.get(weightKey);
+      const prevBestAtWeight = existingWeight ? existingWeight.best_total_reps : 0;
+
+      // Since logs are chronological ASC, later entries overwrite latest while preserving best_total_reps
+      weightMap.set(weightKey, {
+        weight_used: log.weight_used,
+        session_id: log.session_id,
+        workout_date: log.workout_date,
+        location: log.location,
+        sets: log.sets,
+        total_reps: log.total_reps,
+        best_total_reps: Math.max(prevBestAtWeight, log.total_reps),
+        volume_load: log.volume_load,
+        estimated_1rm: log.estimated_1rm,
+      });
+
+      if (log.location && log.location.trim().length > 0) {
+        const locKey = log.location.trim().toLowerCase();
+        locationMap.set(locKey, {
+          location: log.location.trim(),
+          session_id: log.session_id,
+          workout_date: log.workout_date,
+          weight_used: log.weight_used,
+          sets: log.sets,
+          total_reps: log.total_reps,
+          volume_load: log.volume_load,
+          estimated_1rm: log.estimated_1rm,
+        });
+      }
+    }
+
+    const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
+    const previous: PerformanceSnapshot | null = latestLog
+      ? {
+          session_id: latestLog.session_id,
+          workout_date: latestLog.workout_date,
+          weight_used: latestLog.weight_used,
+          location: latestLog.location,
+          sets: latestLog.sets,
+          total_reps: latestLog.total_reps,
+          last_set_reps: latestLog.last_set_reps,
+          volume_load: latestLog.volume_load,
+          estimated_1rm: latestLog.estimated_1rm,
+        }
+      : null;
+
+    const weightBenchmarks = Array.from(weightMap.values()).sort(
+      (a, b) => a.weight_used - b.weight_used
+    );
+    const locationBenchmarks = Array.from(locationMap.values()).sort((a, b) =>
+      a.location.localeCompare(b.location)
+    );
 
     return {
-      session_id: Number(latestLog.session_id),
-      workout_date: latestLog.workout_date,
-      weight_used: Number(latestLog.weight_used),
-      sets: normalizedSets,
-      total_reps: totalReps,
-      last_set_reps: lastSetReps,
+      previous,
+      bestReps,
+      bestVolume,
+      bestE1RM,
+      weightBenchmarks,
+      locationBenchmarks,
+      weightMap,
     };
+  }
+
+  static async getExerciseIntelligence(
+    db: DbClient,
+    userId: number,
+    exerciseId: number,
+    beforeSessionId?: number
+  ) {
+    const logs = await this.getExerciseLogsChronological(db, userId, exerciseId, {
+      beforeSessionId,
+    });
+    return this.computeBenchmarksFromLogs(logs);
+  }
+
+  static async getPreviousPerformance(
+    db: DbClient,
+    userId: number,
+    exerciseId: number,
+    beforeSessionId?: number
+  ): Promise<PerformanceSnapshot | null> {
+    const intel = await this.getExerciseIntelligence(db, userId, exerciseId, beforeSessionId);
+    return intel.previous;
   }
 
   static async getPersonalRecord(
@@ -90,25 +251,8 @@ export class OverloadService {
     exerciseId: number,
     beforeSessionId?: number
   ): Promise<number> {
-    const boundary = await this.getSessionBoundary(db, userId, beforeSessionId);
-    let query = `
-      SELECT el.id as exercise_log_id, SUM(sl.repetitions) as total_reps
-      FROM exercise_logs el
-      JOIN workout_sessions ws ON el.session_id = ws.id
-      JOIN set_logs sl ON sl.exercise_log_id = el.id
-      WHERE el.exercise_id = ? AND ws.user_id = ? AND ws.status = 'completed'
-    `;
-    const params: any[] = [exerciseId, userId];
-
-    if (boundary) {
-      query += ` AND (ws.workout_date < ? OR (ws.workout_date = ? AND ws.id < ?))`;
-      params.push(boundary.workout_date, boundary.workout_date, boundary.id);
-    }
-
-    query += ` GROUP BY el.id ORDER BY total_reps DESC LIMIT 1`;
-
-    const record = await db.queryOne<{ total_reps: number }>(query, params);
-    return Number(record?.total_reps || 0);
+    const intel = await this.getExerciseIntelligence(db, userId, exerciseId, beforeSessionId);
+    return intel.bestReps;
   }
 
   static async analyzeExercisePerformance(
@@ -116,7 +260,7 @@ export class OverloadService {
     userId: number,
     exerciseId: number,
     currentWeight: number,
-    currentSets: { set_number: number; repetitions: number }[],
+    currentSets: SimpleSet[],
     currentSessionId?: number
   ): Promise<OverloadComparison> {
     const exercise = await db.queryOne<{
@@ -136,78 +280,37 @@ export class OverloadService {
       throw new Error(`Exercise with ID ${exerciseId} not found`);
     }
 
-    const currentTotalReps = currentSets.reduce((sum, s) => sum + (Number(s.repetitions) || 0), 0);
-    const previous = await this.getPreviousPerformance(db, userId, exerciseId, currentSessionId);
-    const previousBestReps = await this.getPersonalRecord(db, userId, exerciseId, currentSessionId);
+    const intel = await this.getExerciseIntelligence(db, userId, exerciseId, currentSessionId);
+    const weightKey = Math.round(currentWeight * 100) / 100;
+    const sameWeightPrevious = intel.weightMap.get(weightKey) || null;
 
-    let performanceState: 'improved' | 'maintained' | 'decreased' | 'first_time' = 'first_time';
-    let repDiff: number | undefined = undefined;
-    let weightDiff: number | undefined = undefined;
-    let percentageChange: number | undefined = undefined;
-
-    if (previous) {
-      repDiff = currentTotalReps - previous.total_reps;
-      weightDiff = Math.round((currentWeight - previous.weight_used) * 100) / 100;
-      if (previous.total_reps > 0) {
-        percentageChange = Math.round((repDiff / previous.total_reps) * 100 * 10) / 10;
-      } else {
-        percentageChange = 0;
-      }
-
-      if (weightDiff > 0 && currentTotalReps > 0) {
-        performanceState =
-          repDiff >= 0
-            ? 'improved'
-            : currentTotalReps * currentWeight >= previous.total_reps * previous.weight_used
-              ? 'improved'
-              : 'decreased';
-      } else if (repDiff > 0) {
-        performanceState = 'improved';
-      } else if (repDiff === 0) {
-        performanceState = 'maintained';
-      } else {
-        performanceState = 'decreased';
-      }
-    }
-
-    const numSets = currentSets.length || 1;
-    const avgRepsPerSet = currentTotalReps / numSets;
-    const minReps = Number(exercise.target_min_reps);
-    const maxReps = Number(exercise.target_max_reps);
-    let targetState: 'progressing' | 'approaching' | 'target_achieved' | 'exceeded' = 'progressing';
-
-    if (avgRepsPerSet >= maxReps) {
-      targetState = avgRepsPerSet > maxReps ? 'exceeded' : 'target_achieved';
-    } else if (avgRepsPerSet >= minReps + (maxReps - minReps) * 0.5) {
-      targetState = 'approaching';
-    } else {
-      targetState = 'progressing';
-    }
-
-    const isPr = currentTotalReps > previousBestReps && currentTotalReps > 0;
-    const prReps = Math.max(previousBestReps, currentTotalReps);
+    const smart = evaluateSmartOverload({
+      currentWeight,
+      currentSets,
+      targetMinReps: Number(exercise.target_min_reps),
+      targetMaxReps: Number(exercise.target_max_reps),
+      previous: intel.previous,
+      sameWeightPrevious,
+      previousBestReps: intel.bestReps,
+      previousBestVolume: intel.bestVolume,
+      previousBestE1RM: intel.bestE1RM,
+    });
 
     return {
       exercise_id: Number(exercise.id),
       exercise_name: exercise.name,
       muscle_group: exercise.muscle_group,
-      target_min_reps: minReps,
-      target_max_reps: maxReps,
+      target_min_reps: Number(exercise.target_min_reps),
+      target_max_reps: Number(exercise.target_max_reps),
       current_weight: currentWeight,
       current_sets: currentSets,
-      current_total_reps: currentTotalReps,
-      previous_weight: previous?.weight_used,
-      previous_date: previous?.workout_date,
-      previous_sets: previous?.sets,
-      previous_total_reps: previous?.total_reps,
-      previous_last_set_reps: previous?.last_set_reps ?? undefined,
-      weight_difference: weightDiff,
-      rep_difference: repDiff,
-      rep_percentage_change: percentageChange,
-      performance_state: performanceState,
-      target_state: targetState,
-      is_personal_record: isPr,
-      personal_record_reps: prReps,
+      previous_weight: intel.previous?.weight_used,
+      previous_date: intel.previous?.workout_date,
+      previous_location: intel.previous?.location ?? null,
+      previous_sets: intel.previous?.sets,
+      previous_total_reps: intel.previous?.total_reps,
+      previous_last_set_reps: intel.previous?.last_set_reps ?? undefined,
+      ...smart,
     };
   }
 
@@ -215,7 +318,8 @@ export class OverloadService {
     db: DbClient,
     userId: number,
     exerciseId: number,
-    rangeDays?: number
+    rangeDays?: number,
+    location?: string
   ): Promise<ExerciseStats> {
     const exercise = await db.queryOne<any>(
       'SELECT * FROM exercises WHERE id = ? AND user_id = ?',
@@ -226,64 +330,46 @@ export class OverloadService {
       throw new Error('Exercise not found');
     }
 
-    let query = `
-      SELECT 
-        ws.id as session_id,
-        ws.workout_date,
-        el.id as exercise_log_id,
-        el.weight_used
-      FROM exercise_logs el
-      JOIN workout_sessions ws ON el.session_id = ws.id
-      WHERE el.exercise_id = ? AND ws.user_id = ? AND ws.status = 'completed'
-    `;
-    const params: any[] = [exerciseId, userId];
+    const [allLogs, filteredLogs] = await Promise.all([
+      this.getExerciseLogsChronological(db, userId, exerciseId),
+      rangeDays || (location && location !== 'All')
+        ? this.getExerciseLogsChronological(db, userId, exerciseId, { rangeDays, location })
+        : Promise.resolve(null),
+    ]);
 
-    if (rangeDays && rangeDays > 0) {
-      query += ` AND ws.workout_date >= ?`;
-      params.push(getDateStringDaysAgo(rangeDays));
-    }
+    const activeLogs = filteredLogs ?? allLogs;
+    const allTimeIntel = this.computeBenchmarksFromLogs(allLogs);
 
-    query += ` ORDER BY ws.workout_date ASC, ws.id ASC`;
-
-    const logs = await db.queryAll<{
-      session_id: number;
-      workout_date: string;
-      exercise_log_id: number;
-      weight_used: number;
-    }>(query, params);
-
-    const history = await Promise.all(
-      logs.map(async (log) => {
-        const sets = await db.queryAll<{ set_number: number; repetitions: number }>(
-          `SELECT set_number, repetitions 
-           FROM set_logs 
-           WHERE exercise_log_id = ? 
-           ORDER BY set_number ASC`,
-          [log.exercise_log_id]
-        );
-
-        const normalizedSets = sets.map((s) => ({
-          set_number: Number(s.set_number),
-          repetitions: Number(s.repetitions),
-        }));
-
-        const totalReps = normalizedSets.reduce((sum, s) => sum + s.repetitions, 0);
-
-        return {
-          session_id: Number(log.session_id),
-          date: log.workout_date,
-          weight_used: Number(log.weight_used),
-          sets: normalizedSets,
-          total_reps: totalReps,
-        };
-      })
-    );
-
-    const prTotalReps = await this.getPersonalRecord(db, userId, exerciseId);
+    const history = activeLogs.map((log) => ({
+      session_id: log.session_id,
+      date: log.workout_date,
+      weight_used: log.weight_used,
+      location: log.location,
+      sets: log.sets,
+      total_reps: log.total_reps,
+      volume_load: log.volume_load,
+      estimated_1rm: log.estimated_1rm,
+    }));
 
     const totalSessions = history.length;
     const latest = totalSessions > 0 ? history[totalSessions - 1] : undefined;
     const previous = totalSessions > 1 ? history[totalSessions - 2] : undefined;
+
+    let latestComparison: OverloadComparison | null = null;
+    if (latest) {
+      latestComparison = await this.analyzeExercisePerformance(
+        db,
+        userId,
+        exerciseId,
+        latest.weight_used,
+        latest.sets,
+        latest.session_id
+      );
+    }
+
+    const locations = Array.from(
+      new Set(allLogs.map((l) => l.location?.trim()).filter((loc): loc is string => Boolean(loc)))
+    ).sort();
 
     return {
       exercise: {
@@ -294,12 +380,17 @@ export class OverloadService {
         target_max_reps: Number(exercise.target_max_reps),
       },
       total_sessions_performed: totalSessions,
-      personal_record_total_reps: prTotalReps,
+      personal_record_total_reps: allTimeIntel.bestReps,
+      personal_record_volume: allTimeIntel.bestVolume,
+      personal_record_e1rm: allTimeIntel.bestE1RM,
       latest_performance: latest
         ? {
             date: latest.date,
             weight: latest.weight_used,
+            location: latest.location,
             total_reps: latest.total_reps,
+            volume_load: latest.volume_load,
+            estimated_1rm: latest.estimated_1rm,
             sets: latest.sets,
           }
         : undefined,
@@ -307,10 +398,17 @@ export class OverloadService {
         ? {
             date: previous.date,
             weight: previous.weight_used,
+            location: previous.location,
             total_reps: previous.total_reps,
+            volume_load: previous.volume_load,
+            estimated_1rm: previous.estimated_1rm,
             sets: previous.sets,
           }
         : undefined,
+      latest_comparison: latestComparison,
+      weight_benchmarks: allTimeIntel.weightBenchmarks,
+      location_benchmarks: allTimeIntel.locationBenchmarks,
+      locations,
       history,
     };
   }

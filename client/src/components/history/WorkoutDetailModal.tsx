@@ -10,13 +10,17 @@ import {
   Check, 
   Flame, 
   Moon,
-  Trash2
+  Trash2,
+  MapPin,
+  Brain
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { WorkoutSession } from '../../types';
 import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
+import { OverloadBadge } from '../common/OverloadBadge';
+import { formatWeight } from '../../utils/smartOverload';
 
 interface WorkoutDetailModalProps {
   sessionId: number | null;
@@ -85,6 +89,21 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
             <div className="p-3.5 rounded-xl bg-tracker-bg border border-tracker-border space-y-1">
               <span className="type-kicker text-tracker-textDim block">Date</span>
               <span className="text-sm font-semibold text-tracker-text font-mono-numbers block">{session.workout_date}</span>
+              {session.location && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-tracker-accent font-semibold">
+                  <MapPin className="w-3 h-3" /> {session.location}
+                </span>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-tracker-bg border border-tracker-border space-y-1">
+              <span className="type-kicker text-tracker-textDim block">Volume Load</span>
+              <span className="font-display text-base font-bold text-tracker-accent font-mono-numbers block">
+                {(session.total_volume || 0).toLocaleString()} kg
+              </span>
+              <span className="text-[11px] text-tracker-textDim font-mono-numbers block">
+                {session.total_reps || 0} reps
+              </span>
             </div>
 
             <div className="p-3.5 rounded-xl bg-tracker-bg border border-tracker-border space-y-1">
@@ -95,16 +114,9 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-tracker-bg border border-tracker-border space-y-1">
-              <span className="type-kicker text-tracker-textDim block">Total Reps</span>
-              <span className="font-display text-base font-bold text-tracker-text font-mono-numbers block">
-                {session.total_reps || 0}
-              </span>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-tracker-bg border border-tracker-border space-y-1">
-              <span className="type-kicker text-tracker-textDim block">PRs Achieved</span>
+              <span className="type-kicker text-tracker-textDim block">PRs / Overloaded</span>
               <span className="font-display text-base font-bold text-amber-300 font-mono-numbers block">
-                {session.improvements?.pr_count || 0} 🏆
+                {session.improvements?.pr_count || 0} 🏆 · {session.improvements?.improved_count || 0} ↑
               </span>
             </div>
           </div>
@@ -134,12 +146,22 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
                         </Badge>
                       </div>
 
-                      <div className="flex items-center gap-2 text-xs sm:text-[13px]">
-                        <span className="text-tracker-textDim">Weight:</span>
-                        <span className="font-bold text-tracker-accent font-mono-numbers">{elog.weight_used} kg</span>
+                      <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-mono-numbers">
+                        <span className="font-bold text-tracker-accent">{formatWeight(elog.weight_used)} kg</span>
                         <span className="text-tracker-textDim">•</span>
-                        <span className="text-tracker-textDim">Total:</span>
-                        <span className="font-extrabold text-tracker-text font-mono-numbers">{totalReps} reps</span>
+                        <span className="font-extrabold text-tracker-text">{totalReps} reps</span>
+                        {elog.volume_load !== undefined && elog.volume_load > 0 && (
+                          <>
+                            <span className="text-tracker-textDim">•</span>
+                            <span className="text-tracker-textMuted">{formatWeight(elog.volume_load)} kg vol</span>
+                          </>
+                        )}
+                        {elog.estimated_1rm !== undefined && elog.estimated_1rm > 0 && (
+                          <>
+                            <span className="text-tracker-textDim">•</span>
+                            <span className="text-tracker-textDim">1RM {formatWeight(elog.estimated_1rm)} kg</span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -157,39 +179,23 @@ export const WorkoutDetailModal: React.FC<WorkoutDetailModalProps> = ({
                       ))}
                     </div>
 
-                    {/* Progressive Overload Comparison Tag */}
+                    {/* Smart Progressive Overload Comparison Tag */}
                     {comparison && (
-                      <div className="pt-2.5 border-t border-tracker-border/40 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2">
-                          {comparison.is_personal_record && (
-                            <span className="inline-flex items-center gap-1 text-amber-300 font-bold bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 rounded-md text-xs">
-                              <Trophy className="w-3.5 h-3.5 text-amber-400" /> New Rep Record!
-                            </span>
-                          )}
+                      <div className="pt-2.5 border-t border-tracker-border/40 space-y-1.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <OverloadBadge comparison={comparison} />
 
-                          {comparison.performance_state === 'improved' && comparison.rep_difference !== undefined && (
-                            <span className="inline-flex items-center gap-1 text-emerald-400 font-bold bg-emerald-950/40 border border-emerald-700/40 px-2.5 py-0.5 rounded-md text-xs">
-                              <TrendingUp className="w-3.5 h-3.5" /> +{comparison.rep_difference} reps vs prior session
-                            </span>
-                          )}
-
-                          {comparison.performance_state === 'maintained' && (
-                            <span className="inline-flex items-center gap-1 text-tracker-textMuted bg-tracker-surfaceLight border border-tracker-border px-2.5 py-0.5 rounded-md text-xs">
-                              <Minus className="w-3.5 h-3.5 text-tracker-accent" /> Rep volume maintained
-                            </span>
-                          )}
-
-                          {comparison.performance_state === 'decreased' && comparison.rep_difference !== undefined && (
-                            <span className="inline-flex items-center gap-1 text-stone-300 bg-stone-900/60 border border-stone-700/40 px-2.5 py-0.5 rounded-md text-xs">
-                              <TrendingDown className="w-3.5 h-3.5 text-stone-400" /> {comparison.rep_difference} reps vs prior session
+                          {comparison.previous_total_reps !== undefined && (
+                            <span className="text-xs text-tracker-textDim font-mono-numbers">
+                              Prior: {formatWeight(comparison.previous_weight ?? 0)} kg × {comparison.previous_total_reps}r ({comparison.previous_date})
                             </span>
                           )}
                         </div>
-
-                        {comparison.previous_total_reps !== undefined && (
-                          <span className="text-xs text-tracker-textDim">
-                            Prior: {comparison.previous_total_reps} reps ({comparison.previous_date})
-                          </span>
+                        {comparison.verdict_detail && comparison.performance_state !== 'first_time' && (
+                          <p className="text-[11px] text-tracker-textMuted flex items-start gap-1.5 leading-relaxed">
+                            <Brain className="w-3.5 h-3.5 text-tracker-accent shrink-0 mt-0.5" />
+                            <span>{comparison.verdict_detail}</span>
+                          </p>
                         )}
                       </div>
                     )}

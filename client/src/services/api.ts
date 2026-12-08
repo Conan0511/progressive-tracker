@@ -1,6 +1,7 @@
 import {
   DashboardSummary,
   Exercise,
+  ExercisePreviousResponse,
   ExerciseStats,
   OverloadComparison,
   ScheduledWorkoutItem,
@@ -311,25 +312,27 @@ export const api = {
     );
   },
 
-  async getExercise(id: number, rangeDays?: number): Promise<ExerciseStats> {
-    const url = rangeDays
-      ? `${API_BASE}/exercises/${id}?range=${rangeDays}`
-      : `${API_BASE}/exercises/${id}`;
+  async getExercise(id: number, rangeDays?: number, location?: string): Promise<ExerciseStats> {
+    const params = new URLSearchParams();
+    if (rangeDays) params.set('range', String(rangeDays));
+    if (location && location !== 'All') params.set('location', location);
+    const qs = params.toString();
+    const url = qs ? `${API_BASE}/exercises/${id}?${qs}` : `${API_BASE}/exercises/${id}`;
     return withBackend(
       async () => handleResponse<ExerciseStats>(await apiFetch(url)),
-      () => localStore.getExercise(id, rangeDays)
+      () => localStore.getExercise(id, rangeDays, location)
     );
   },
 
   async getExercisePrevious(
     id: number,
     beforeSessionId?: number
-  ): Promise<{ previous: any; personal_record: number }> {
+  ): Promise<ExercisePreviousResponse> {
     const url = beforeSessionId
       ? `${API_BASE}/exercises/${id}/previous?beforeSessionId=${beforeSessionId}`
       : `${API_BASE}/exercises/${id}/previous`;
     return withBackend(
-      async () => handleResponse(await apiFetch(url)),
+      async () => handleResponse<ExercisePreviousResponse>(await apiFetch(url)),
       () => localStore.getExercisePrevious(id, beforeSessionId)
     );
   },
@@ -376,12 +379,14 @@ export const api = {
   async getWorkouts(filters?: {
     type?: string;
     status?: string;
+    location?: string;
     limit?: number;
     offset?: number;
   }): Promise<WorkoutSession[]> {
     const params = new URLSearchParams();
     if (filters?.type && filters.type !== 'All') params.set('type', filters.type);
     if (filters?.status && filters.status !== 'All') params.set('status', filters.status);
+    if (filters?.location && filters.location !== 'All') params.set('location', filters.location);
     if (filters?.limit) params.set('limit', filters.limit.toString());
     if (filters?.offset) params.set('offset', filters.offset.toString());
 

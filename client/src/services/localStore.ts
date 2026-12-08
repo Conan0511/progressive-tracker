@@ -3,16 +3,24 @@ import {
   DashboardTemplateSummary,
   Exercise,
   ExerciseLog,
+  ExercisePreviousResponse,
   ExerciseStats,
+  LocationBenchmark,
   MuscleGroup,
   OverloadComparison,
   ScheduledWorkoutItem,
   SessionStatus,
   TemplateExerciseItem,
+  WeightBenchmark,
   WorkoutSession,
   WorkoutTemplate,
 } from '../types';
 import { getDaysAgoNumber, getLocalDateString } from '../utils/date';
+import {
+  calculateExerciseMetrics,
+  evaluateSmartOverload,
+  PerformanceSnapshot,
+} from '../utils/smartOverload';
 
 const STORAGE_KEY = 'progressive_tracker_store_v1';
 
@@ -48,6 +56,7 @@ interface StoredSession {
   completed_at?: string | null;
   duration_minutes?: number | null;
   status: SessionStatus;
+  location?: string | null;
   notes?: string | null;
   created_at: string;
 }
@@ -223,7 +232,7 @@ function getSetsForLog(state: StoreState, exerciseLogId: number): { set_number: 
     .map(s => ({ set_number: s.set_number, repetitions: s.repetitions }));
 }
 
-function getPreviousPerformance(state: StoreState, exerciseId: number, beforeSessionId?: number) {
+function getExerciseIntelligence(state: StoreState, exerciseId: number, beforeSessionId?: number) {
   const sessionById = new Map(state.workout_sessions.map(s => [s.id, s]));
   const boundary = beforeSessionId ? sessionById.get(beforeSessionId) || null : null;
 
@@ -242,47 +251,85 @@ function getPreviousPerformance(state: StoreState, exerciseId: number, beforeSes
     })
     .sort((a, b) => {
       if (a.session.workout_date !== b.session.workout_date) {
-        return b.session.workout_date.localeCompare(a.session.workout_date);
+        return a.session.workout_date.localeCompare(b.session.workout_date);
       }
-      return b.session.id - a.session.id;
+      return a.session.id - b.session.id;
     });
 
-  if (matchingLogs.length === 0) return null;
+  let bestReps = 0;
+  let bestVolume = 0;
+  let bestE1RM = 0;
+  const weightMap = new Map<number, WeightBenchmark>();
+  const locationMap = new Map<string, LocationBenchmark>();
+  let latestSnapshot: PerformanceSnapshot | null = null;
 
-  const latest = matchingLogs[0];
-  const sets = getSetsForLog(state, latest.el.id);
-  const totalReps = sets.reduce((sum, s) => sum + s.repetitions, 0);
-  const lastSetReps = sets.length > 0 ? sets[sets.length - 1].repetitions : null;
+  for (const { el, session } of matchingLogs) {
+    const sets = getSetsForLog(state, el.id);
+    const metrics = calculateExerciseMetrics(el.weight_used, sets);
+    const lastSetReps = sets.length > 0 ? sets[sets.length - 1].repetitions : null;
+
+    if (metrics.total_reps > bestReps) bestReps = metrics.total_reps;
+    if (metrics.volume_load > bestVolume) bestVolume = metrics.volume_load;
+    if (metrics.estimated_1rm > bestE1RM) bestE1RM = metrics.estimated_1rm;
+
+    const weightKey = Math.round(el.weight_used * 100) / 100;
+    const prevWeightEntry = weightMap.get(weightKey);
+    weightMap.set(weightKey, {
+      weight_used: el.weight_used,
+      session_id: session.id,
+      workout_date: session.workout_date,
+      location: session.location || null,
+      sets,
+      total_reps: metrics.total_reps,
+      best_total_reps: Math.max(prevWeightEntry?.best_total_reps || 0, metrics.total_reps),
+      volume_load: metrics.volume_load,
+      estimated_1rm: metrics.estimated_1rm,
+    });
+
+    if (session.location && session.location.trim().length > 0) {
+      const locKey = session.location.trim().toLowerCase();
+      locationMap.set(locKey, {
+        location: session.location.trim(),
+        session_id: session.id,
+        workout_date: session.workout_date,
+        weight_used: el.weight_used,
+        sets,
+        total_reps: metrics.total_reps,
+        volume_load: metrics.volume_load,
+        estimated_1rm: metrics.estimated_1rm,
+      });
+    }
+
+    latestSnapshot = {
+      session_id: session.id,
+      workout_date: session.workout_date,
+      weight_used: el.weight_used,
+      location: session.location || null,
+      sets,
+      total_reps: metrics.total_reps,
+      last_set_reps: lastSetReps,
+      volume_load: metrics.volume_load,
+      estimated_1rm: metrics.estimated_1rm,
+    };
+  }
 
   return {
-    session_id: latest.session.id,
-    workout_date: latest.session.workout_date,
-    weight_used: latest.el.weight_used,
-    sets,
-    total_reps: totalReps,
-    last_set_reps: lastSetReps,
+    previous: latestSnapshot,
+    bestReps,
+    bestVolume,
+    bestE1RM,
+    weightMap,
+    weightBenchmarks: Array.from(weightMap.values()).sort((a, b) => a.weight_used - b.weight_used),
+    locationBenchmarks: Array.from(locationMap.values()).sort((a, b) => a.location.localeCompare(b.location)),
   };
 }
 
-function getPersonalRecord(state: StoreState, exerciseId: number, beforeSessionId?: number): number {
-  const sessionById = new Map(state.workout_sessions.map(s => [s.id, s]));
-  const boundary = beforeSessionId ? sessionById.get(beforeSessionId) || null : null;
+function getPreviousPerformance(state: StoreState, exerciseId: number, beforeSessionId?: number) {
+  return getExerciseIntelligence(state, exerciseId, beforeSessionId).previous;
+}
 
-  let best = 0;
-  for (const el of state.exercise_logs) {
-    if (el.exercise_id !== exerciseId) continue;
-    const session = sessionById.get(el.session_id);
-    if (!session || session.status !== 'completed') continue;
-    if (boundary) {
-      const isBefore =
-        session.workout_date < boundary.workout_date ||
-        (session.workout_date === boundary.workout_date && session.id < boundary.id);
-      if (!isBefore) continue;
-    }
-    const total = getSetsForLog(state, el.id).reduce((sum, s) => sum + s.repetitions, 0);
-    if (total > best) best = total;
-  }
-  return best;
+function getPersonalRecord(state: StoreState, exerciseId: number, beforeSessionId?: number): number {
+  return getExerciseIntelligence(state, exerciseId, beforeSessionId).bestReps;
 }
 
 function analyzeExercisePerformance(
@@ -297,49 +344,21 @@ function analyzeExercisePerformance(
     throw new Error(`Exercise with ID ${exerciseId} not found`);
   }
 
-  const currentTotalReps = currentSets.reduce((sum, s) => sum + (Number(s.repetitions) || 0), 0);
-  const previous = getPreviousPerformance(state, exerciseId, currentSessionId);
-  const previousBestReps = getPersonalRecord(state, exerciseId, currentSessionId);
+  const intel = getExerciseIntelligence(state, exerciseId, currentSessionId);
+  const weightKey = Math.round(currentWeight * 100) / 100;
+  const sameWeightPrevious = intel.weightMap.get(weightKey) || null;
 
-  let performanceState: OverloadComparison['performance_state'] = 'first_time';
-  let repDiff: number | undefined;
-  let weightDiff: number | undefined;
-  let percentageChange: number | undefined;
-
-  if (previous) {
-    repDiff = currentTotalReps - previous.total_reps;
-    weightDiff = Math.round((currentWeight - previous.weight_used) * 100) / 100;
-    percentageChange = previous.total_reps > 0
-      ? Math.round((repDiff / previous.total_reps) * 100 * 10) / 10
-      : 0;
-
-    if (weightDiff > 0 && currentTotalReps > 0) {
-      performanceState = repDiff >= 0
-        ? 'improved'
-        : currentTotalReps * currentWeight >= previous.total_reps * previous.weight_used
-          ? 'improved'
-          : 'decreased';
-    } else if (repDiff > 0) {
-      performanceState = 'improved';
-    } else if (repDiff === 0) {
-      performanceState = 'maintained';
-    } else {
-      performanceState = 'decreased';
-    }
-  }
-
-  const numSets = currentSets.length || 1;
-  const avgRepsPerSet = currentTotalReps / numSets;
-  let targetState: OverloadComparison['target_state'] = 'progressing';
-
-  if (avgRepsPerSet >= exercise.target_max_reps) {
-    targetState = avgRepsPerSet > exercise.target_max_reps ? 'exceeded' : 'target_achieved';
-  } else if (avgRepsPerSet >= exercise.target_min_reps + (exercise.target_max_reps - exercise.target_min_reps) * 0.5) {
-    targetState = 'approaching';
-  }
-
-  const isPr = currentTotalReps > previousBestReps && currentTotalReps > 0;
-  const prReps = Math.max(previousBestReps, currentTotalReps);
+  const smart = evaluateSmartOverload({
+    currentWeight,
+    currentSets,
+    targetMinReps: exercise.target_min_reps,
+    targetMaxReps: exercise.target_max_reps,
+    previous: intel.previous,
+    sameWeightPrevious,
+    previousBestReps: intel.bestReps,
+    previousBestVolume: intel.bestVolume,
+    previousBestE1RM: intel.bestE1RM,
+  });
 
   return {
     exercise_id: exercise.id,
@@ -349,19 +368,13 @@ function analyzeExercisePerformance(
     target_max_reps: exercise.target_max_reps,
     current_weight: currentWeight,
     current_sets: currentSets,
-    current_total_reps: currentTotalReps,
-    previous_weight: previous?.weight_used,
-    previous_date: previous?.workout_date,
-    previous_sets: previous?.sets,
-    previous_total_reps: previous?.total_reps,
-    previous_last_set_reps: previous?.last_set_reps ?? undefined,
-    weight_difference: weightDiff,
-    rep_difference: repDiff,
-    rep_percentage_change: percentageChange,
-    performance_state: performanceState,
-    target_state: targetState,
-    is_personal_record: isPr,
-    personal_record_reps: prReps,
+    previous_weight: intel.previous?.weight_used,
+    previous_date: intel.previous?.workout_date,
+    previous_location: intel.previous?.location ?? null,
+    previous_sets: intel.previous?.sets,
+    previous_total_reps: intel.previous?.total_reps,
+    previous_last_set_reps: intel.previous?.last_set_reps ?? undefined,
+    ...smart,
   };
 }
 
@@ -390,17 +403,22 @@ function summarizeSession(state: StoreState, session: StoredSession): WorkoutSes
   const logs = state.exercise_logs.filter(el => el.session_id === session.id);
 
   let totalReps = 0;
+  let totalVolume = 0;
   let totalSets = 0;
   for (const log of logs) {
     const sets = state.set_logs.filter(sl => sl.exercise_log_id === log.id);
+    const logReps = sets.reduce((sum, s) => sum + s.repetitions, 0);
     totalSets += sets.length;
-    totalReps += sets.reduce((sum, s) => sum + s.repetitions, 0);
+    totalReps += logReps;
+    totalVolume += logReps * log.weight_used;
   }
 
   return {
     ...session,
+    location: session.location || null,
     template_name: template?.name || null,
     total_reps: totalReps,
+    total_volume: Math.round(totalVolume * 10) / 10,
     total_exercises: logs.length,
     total_sets: totalSets,
   };
@@ -450,12 +468,17 @@ export const localStore = {
     const totalWorkouts = activeSessions.length;
     const monthWorkouts = activeSessions.filter(ws => ws.workout_date.startsWith(currentMonthPrefix)).length;
 
-    const completedLogIds = new Set(
-      state.exercise_logs.filter(el => completedIds.has(el.session_id)).map(el => el.id)
-    );
-    const totalRepsAllTime = state.set_logs
-      .filter(sl => completedLogIds.has(sl.exercise_log_id))
-      .reduce((sum, sl) => sum + sl.repetitions, 0);
+    const completedLogs = state.exercise_logs.filter(el => completedIds.has(el.session_id));
+    const logWeightById = new Map(completedLogs.map(el => [el.id, el.weight_used]));
+    const completedLogIds = new Set(completedLogs.map(el => el.id));
+    let totalRepsAllTime = 0;
+    let totalVolumeAllTime = 0;
+    for (const sl of state.set_logs) {
+      if (!completedLogIds.has(sl.exercise_log_id)) continue;
+      totalRepsAllTime += sl.repetitions;
+      totalVolumeAllTime += sl.repetitions * (logWeightById.get(sl.exercise_log_id) || 0);
+    }
+    totalVolumeAllTime = Math.round(totalVolumeAllTime * 10) / 10;
 
     // Streak
     const datesSet = new Set(activeSessions.map(s => s.workout_date));
@@ -477,9 +500,10 @@ export const localStore = {
     const exerciseSnapshots: Exercise[] = [...state.exercises]
       .sort((a, b) => a.id - b.id)
       .map(ex => {
-        const pr = getPersonalRecord(state, ex.id);
-        if (pr > 0) totalPersonalRecords++;
-        const prev = getPreviousPerformance(state, ex.id);
+        const intel = getExerciseIntelligence(state, ex.id);
+        const pr = intel.bestReps;
+        if (pr > 0 || intel.bestE1RM > 0) totalPersonalRecords++;
+        const prev = intel.previous;
         const timesPerformed = state.exercise_logs.filter(
           el => el.exercise_id === ex.id && completedIds.has(el.session_id)
         ).length;
@@ -488,15 +512,22 @@ export const localStore = {
           ...ex,
           times_performed: timesPerformed,
           personal_record_reps: pr,
+          personal_record_volume: intel.bestVolume,
+          personal_record_e1rm: intel.bestE1RM,
+          weight_benchmarks: intel.weightBenchmarks,
+          location_benchmarks: intel.locationBenchmarks,
           last_performance: prev
             ? {
                 session_id: prev.session_id,
                 workout_date: prev.workout_date,
+                location: prev.location ?? null,
                 days_ago: getDaysAgoNumber(prev.workout_date),
                 weight_used: prev.weight_used,
                 sets: prev.sets,
                 total_reps: prev.total_reps,
                 last_set_reps: prev.last_set_reps,
+                volume_load: prev.volume_load,
+                estimated_1rm: prev.estimated_1rm,
               }
             : null,
         };
@@ -548,15 +579,16 @@ export const localStore = {
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
     const sixMonthsAgoStr = getLocalDateString(sixMonthsAgo);
-    const monthlyMap = new Map<string, { workouts_count: number; total_reps: number }>();
+    const monthlyMap = new Map<string, { workouts_count: number; total_reps: number; total_volume: number }>();
 
     for (const s of completedSessions) {
       if (s.workout_date < sixMonthsAgoStr) continue;
       const month = s.workout_date.substring(0, 7);
       const summary = summarizeSession(state, s);
-      const current = monthlyMap.get(month) || { workouts_count: 0, total_reps: 0 };
+      const current = monthlyMap.get(month) || { workouts_count: 0, total_reps: 0, total_volume: 0 };
       current.workouts_count += 1;
       current.total_reps += summary.total_reps || 0;
+      current.total_volume += summary.total_volume || 0;
       monthlyMap.set(month, current);
     }
 
@@ -566,6 +598,7 @@ export const localStore = {
         month,
         workouts_count: val.workouts_count,
         total_reps: val.total_reps,
+        total_volume: Math.round(val.total_volume * 10) / 10,
       }));
 
     const recentRepTrends = sortSessionsDesc(completedSessions)
@@ -578,7 +611,9 @@ export const localStore = {
         date: s.workout_date,
         workout_date: s.workout_date,
         workout_type: s.workout_type,
+        location: s.location || null,
         total_reps: s.total_reps || 0,
+        total_volume: s.total_volume || 0,
       }));
 
     return {
@@ -606,6 +641,7 @@ export const localStore = {
         workouts_this_month: monthWorkouts,
         current_streak: currentStreak,
         total_repetitions: totalRepsAllTime,
+        total_volume: totalVolumeAllTime,
         total_personal_records: totalPersonalRecords,
         last_workout: lastTrainingSession
           ? {
@@ -783,29 +819,36 @@ export const localStore = {
           .map(el => sessionById.get(el.session_id)?.workout_date)
           .filter((d): d is string => Boolean(d))
           .sort();
-        const pr = getPersonalRecord(state, ex.id);
-        const previous = getPreviousPerformance(state, ex.id);
+        const intel = getExerciseIntelligence(state, ex.id);
+        const previous = intel.previous;
 
         return {
           ...ex,
           times_performed: logs.length,
           last_performed_date: dates.length > 0 ? dates[dates.length - 1] : null,
-          personal_record_reps: pr,
+          personal_record_reps: intel.bestReps,
+          personal_record_volume: intel.bestVolume,
+          personal_record_e1rm: intel.bestE1RM,
+          weight_benchmarks: intel.weightBenchmarks,
+          location_benchmarks: intel.locationBenchmarks,
           last_performance: previous
             ? {
                 session_id: previous.session_id,
                 workout_date: previous.workout_date,
+                location: previous.location ?? null,
                 weight_used: previous.weight_used,
                 sets: previous.sets,
                 total_reps: previous.total_reps,
                 last_set_reps: previous.last_set_reps,
+                volume_load: previous.volume_load,
+                estimated_1rm: previous.estimated_1rm,
               }
             : null,
         };
       });
   },
 
-  getExercise(id: number, rangeDays?: number): ExerciseStats {
+  getExercise(id: number, rangeDays?: number, location?: string): ExerciseStats {
     const state = loadState();
     const exercise = state.exercises.find(e => e.id === id);
     if (!exercise) throw new Error('Exercise not found');
@@ -818,12 +861,11 @@ export const localStore = {
     }
 
     const sessionById = new Map(state.workout_sessions.map(s => [s.id, s]));
-    const logs = state.exercise_logs
+    const allLogs = state.exercise_logs
       .map(el => ({ el, session: sessionById.get(el.session_id) }))
       .filter((item): item is { el: StoredExerciseLog; session: StoredSession } => {
         if (!item.session || item.session.status !== 'completed') return false;
         if (item.el.exercise_id !== id) return false;
-        if (minDateStr && item.session.workout_date < minDateStr) return false;
         return true;
       })
       .sort((a, b) => {
@@ -833,42 +875,90 @@ export const localStore = {
         return a.session.id - b.session.id;
       });
 
-    const history = logs.map(({ el, session }) => {
+    const filteredLogs = allLogs.filter(({ session }) => {
+      if (minDateStr && session.workout_date < minDateStr) return false;
+      if (location && location !== 'All') {
+        if ((session.location || '').trim().toLowerCase() !== location.trim().toLowerCase()) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const history = filteredLogs.map(({ el, session }) => {
       const sets = getSetsForLog(state, el.id);
-      const totalReps = sets.reduce((sum, s) => sum + s.repetitions, 0);
+      const metrics = calculateExerciseMetrics(el.weight_used, sets);
       return {
         session_id: session.id,
         date: session.workout_date,
         weight_used: el.weight_used,
+        location: session.location || null,
         sets,
-        total_reps: totalReps,
+        total_reps: metrics.total_reps,
+        volume_load: metrics.volume_load,
+        estimated_1rm: metrics.estimated_1rm,
       };
     });
 
-    const prTotalReps = getPersonalRecord(state, id);
+    const intel = getExerciseIntelligence(state, id);
     const totalSessions = history.length;
     const latest = totalSessions > 0 ? history[totalSessions - 1] : undefined;
     const previous = totalSessions > 1 ? history[totalSessions - 2] : undefined;
 
+    const latestComparison = latest
+      ? analyzeExercisePerformance(state, id, latest.weight_used, latest.sets, latest.session_id)
+      : null;
+
+    const locations = Array.from(
+      new Set(allLogs.map(l => l.session.location?.trim()).filter((loc): loc is string => Boolean(loc)))
+    ).sort();
+
     return {
       exercise,
       total_sessions_performed: totalSessions,
-      personal_record_total_reps: prTotalReps,
+      personal_record_total_reps: intel.bestReps,
+      personal_record_volume: intel.bestVolume,
+      personal_record_e1rm: intel.bestE1RM,
       latest_performance: latest
-        ? { date: latest.date, weight: latest.weight_used, total_reps: latest.total_reps, sets: latest.sets }
+        ? {
+            date: latest.date,
+            weight: latest.weight_used,
+            location: latest.location,
+            total_reps: latest.total_reps,
+            volume_load: latest.volume_load,
+            estimated_1rm: latest.estimated_1rm,
+            sets: latest.sets,
+          }
         : undefined,
       previous_performance: previous
-        ? { date: previous.date, weight: previous.weight_used, total_reps: previous.total_reps, sets: previous.sets }
+        ? {
+            date: previous.date,
+            weight: previous.weight_used,
+            location: previous.location,
+            total_reps: previous.total_reps,
+            volume_load: previous.volume_load,
+            estimated_1rm: previous.estimated_1rm,
+            sets: previous.sets,
+          }
         : undefined,
+      latest_comparison: latestComparison,
+      weight_benchmarks: intel.weightBenchmarks,
+      location_benchmarks: intel.locationBenchmarks,
+      locations,
       history,
     };
   },
 
-  getExercisePrevious(id: number, beforeSessionId?: number) {
+  getExercisePrevious(id: number, beforeSessionId?: number): ExercisePreviousResponse {
     const state = loadState();
+    const intel = getExerciseIntelligence(state, id, beforeSessionId);
     return {
-      previous: getPreviousPerformance(state, id, beforeSessionId),
-      personal_record: getPersonalRecord(state, id, beforeSessionId),
+      previous: intel.previous,
+      personal_record: intel.bestReps,
+      personal_record_volume: intel.bestVolume,
+      personal_record_e1rm: intel.bestE1RM,
+      weight_benchmarks: intel.weightBenchmarks,
+      location_benchmarks: intel.locationBenchmarks,
     };
   },
 
@@ -943,7 +1033,7 @@ export const localStore = {
     return { message: 'Exercise deleted successfully' };
   },
 
-  getWorkouts(filters?: { type?: string; status?: string; limit?: number; offset?: number }): WorkoutSession[] {
+  getWorkouts(filters?: { type?: string; status?: string; location?: string; limit?: number; offset?: number }): WorkoutSession[] {
     const state = loadState();
     let list = sortSessionsDesc(state.workout_sessions);
 
@@ -952,6 +1042,11 @@ export const localStore = {
     }
     if (filters?.status && filters.status !== 'All') {
       list = list.filter(s => s.status === filters.status);
+    }
+    if (filters?.location && filters.location !== 'All') {
+      list = list.filter(
+        s => (s.location || '').trim().toLowerCase() === filters.location!.trim().toLowerCase()
+      );
     }
     if (filters?.offset) {
       list = list.slice(filters.offset);
@@ -977,6 +1072,7 @@ export const localStore = {
       .sort((a, b) => a.exercise_order - b.exercise_order);
 
     let sessionTotalReps = 0;
+    let sessionTotalVolume = 0;
     let sessionTotalSets = 0;
     let improvedCount = 0;
     let maintainedCount = 0;
@@ -989,6 +1085,7 @@ export const localStore = {
       sessionTotalSets += sets.length;
       const totalReps = sets.reduce((sum, s) => sum + s.repetitions, 0);
       sessionTotalReps += totalReps;
+      sessionTotalVolume += totalReps * log.weight_used;
 
       const comparison = analyzeExercisePerformance(
         state,
@@ -1009,14 +1106,18 @@ export const localStore = {
         muscle_group: ex?.muscle_group,
         sets,
         total_reps: totalReps,
+        volume_load: comparison.current_volume,
+        estimated_1rm: comparison.current_e1rm,
         comparison,
       };
     });
 
     return {
       ...session,
+      location: session.location || null,
       template_name: template?.name || null,
       total_reps: sessionTotalReps,
+      total_volume: Math.round(sessionTotalVolume * 10) / 10,
       total_sets: sessionTotalSets,
       total_exercises: enrichedLogs.length,
       improvements: {
@@ -1057,6 +1158,10 @@ export const localStore = {
       completed_at: data.completed_at || new Date().toISOString(),
       duration_minutes: data.duration_minutes || 0,
       status: sessionStatus,
+      location:
+        typeof data.location === 'string' && data.location.trim().length > 0
+          ? data.location.trim()
+          : null,
       notes: data.notes || null,
       created_at: new Date().toISOString(),
     });
@@ -1105,6 +1210,10 @@ export const localStore = {
       completed_at: data.completed_at || null,
       duration_minutes: data.duration_minutes || 0,
       status: data.status || 'completed',
+      location:
+        typeof data.location === 'string' && data.location.trim().length > 0
+          ? data.location.trim()
+          : null,
       notes: data.notes || null,
     };
 
@@ -1240,10 +1349,11 @@ export const localStore = {
   exportCsv(): { filename: string; content: string } {
     const state = loadState();
     const exerciseById = new Map(state.exercises.map(e => [e.id, e]));
-    const headers = ['Date', 'Workout Type', 'Duration (min)', 'Status', 'Exercise', 'Muscle Group', 'Weight (kg)', 'Set', 'Reps'];
+    const headers = ['Date', 'Workout Type', 'Location', 'Duration (min)', 'Status', 'Exercise', 'Muscle Group', 'Weight (kg)', 'Set', 'Reps'];
     const lines = [headers.join(',')];
 
     for (const ws of sortSessionsDesc(state.workout_sessions)) {
+      const loc = (ws.location || '').replace(/"/g, '""');
       const logs = state.exercise_logs
         .filter(el => el.session_id === ws.id)
         .sort((a, b) => a.exercise_order - b.exercise_order);
@@ -1252,6 +1362,7 @@ export const localStore = {
         lines.push([
           `"${ws.workout_date}"`,
           `"${ws.workout_type}"`,
+          `"${loc}"`,
           ws.duration_minutes || 0,
           `"${ws.status}"`,
           '""',
@@ -1270,6 +1381,7 @@ export const localStore = {
           lines.push([
             `"${ws.workout_date}"`,
             `"${ws.workout_type}"`,
+            `"${loc}"`,
             ws.duration_minutes || 0,
             `"${ws.status}"`,
             `"${(ex?.name || '').replace(/"/g, '""')}"`,
@@ -1284,6 +1396,7 @@ export const localStore = {
           lines.push([
             `"${ws.workout_date}"`,
             `"${ws.workout_type}"`,
+            `"${loc}"`,
             ws.duration_minutes || 0,
             `"${ws.status}"`,
             `"${(ex?.name || '').replace(/"/g, '""')}"`,

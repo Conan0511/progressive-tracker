@@ -9,6 +9,7 @@ import {
   Trophy,
   ArrowUpRight,
   Clock,
+  MapPin,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -26,6 +27,7 @@ import { Button } from '../components/common/Button';
 import { WorkoutHeatmap } from '../components/common/WorkoutHeatmap';
 import { useTheme } from '../context/ThemeContext';
 import { formatDaysAgo, formatShortDate, getLocalDateString } from '../utils/date';
+import { computeSmartTarget, formatWeight } from '../utils/smartOverload';
 
 interface DashboardPageProps {
   onStartWorkout: (templateId?: number, workoutType?: string) => void;
@@ -35,9 +37,10 @@ interface DashboardPageProps {
   onViewSessionDetail: (session: WorkoutSession) => void;
 }
 
-const ChartTooltip = ({ active, payload, colors }: any) => {
+const ChartTooltip = ({ active, payload, colors, metric }: any) => {
   if (!active || !payload || !payload.length) return null;
   const row = payload[0]?.payload;
+  const isVol = metric === 'total_volume';
   return (
     <div
       style={{
@@ -51,6 +54,7 @@ const ChartTooltip = ({ active, payload, colors }: any) => {
       <p style={{ color: colors.textMuted, fontSize: '11px', marginBottom: '2px', fontWeight: 500 }}>
         {formatShortDate(row?.date)}
         {row?.workout_type ? ` · ${row.workout_type}` : ''}
+        {row?.location ? ` · ${row.location}` : ''}
       </p>
       <p
         style={{
@@ -60,8 +64,20 @@ const ChartTooltip = ({ active, payload, colors }: any) => {
           fontVariantNumeric: 'tabular-nums',
         }}
       >
-        {payload[0].value} <span style={{ fontSize: '12px', color: colors.textMuted, fontWeight: 500 }}>reps</span>
+        {Number(payload[0].value || 0).toLocaleString()}{' '}
+        <span style={{ fontSize: '12px', color: colors.textMuted, fontWeight: 500 }}>
+          {isVol ? 'kg vol' : 'reps'}
+        </span>
       </p>
+      {isVol && row?.total_reps ? (
+        <p style={{ color: colors.textDim, fontSize: '11px', marginTop: '2px' }}>
+          {row.total_reps} total reps
+        </p>
+      ) : !isVol && row?.total_volume ? (
+        <p style={{ color: colors.textDim, fontSize: '11px', marginTop: '2px' }}>
+          {Number(row.total_volume).toLocaleString()} kg volume
+        </p>
+      ) : null}
     </div>
   );
 };
@@ -81,6 +97,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [selectedSplitTab, setSelectedSplitTab] = useState<string>('Up Next');
   const [trendWindow, setTrendWindow] = useState<'7' | '15' | 'all'>('all');
+  const [trendMetric, setTrendMetric] = useState<'total_volume' | 'total_reps'>('total_volume');
   const [cadenceView, setCadenceView] = useState<'14d' | '12w'>('14d');
   const { colors } = useTheme();
 
@@ -258,22 +275,29 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     };
   });
 
-  const avgSessionReps =
+  const avgSessionValue =
     chartData.length > 0
-      ? Math.round(chartData.reduce((sum, r) => sum + (r.total_reps || 0), 0) / chartData.length)
+      ? Math.round(
+          chartData.reduce((sum, r) => sum + Number(r[trendMetric] || 0), 0) / chartData.length
+        )
       : 0;
-  const latestTrendReps = chartData.length > 0 ? chartData[chartData.length - 1].total_reps : null;
+  const latestTrendValue =
+    chartData.length > 0 ? Number(chartData[chartData.length - 1][trendMetric] || 0) : null;
   const latestVsAvgPct =
-    latestTrendReps !== null && avgSessionReps > 0
-      ? Math.round(((latestTrendReps - avgSessionReps) / avgSessionReps) * 100)
+    latestTrendValue !== null && avgSessionValue > 0
+      ? Math.round(((latestTrendValue - avgSessionValue) / avgSessionValue) * 100)
       : null;
 
   const trainedLast14 = last14Days.filter((d) => d.trained).length;
 
-  // Top PRs (no broken sparklines — crisp set breakdown & load)
+  // Top PRs sorted by Strength PR (Est. 1RM) first, falling back to Rep PR
   const topPRs = [...exercise_snapshots]
-    .filter((ex) => (ex.personal_record_reps || 0) > 0)
-    .sort((a, b) => (b.personal_record_reps || 0) - (a.personal_record_reps || 0))
+    .filter((ex) => (ex.personal_record_e1rm || 0) > 0 || (ex.personal_record_reps || 0) > 0)
+    .sort(
+      (a, b) =>
+        (b.personal_record_e1rm || 0) - (a.personal_record_e1rm || 0) ||
+        (b.personal_record_reps || 0) - (a.personal_record_reps || 0)
+    )
     .slice(0, 6);
 
   // Muscle distribution with high-contrast athletic bars
@@ -395,6 +419,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   {visibleExercises.map((ex) => {
                     const last = ex.last_performance;
                     const weight = last ? last.weight_used : ex.default_weight;
+                    const smartTarget = last
+                      ? computeSmartTarget({
+                          currentWeight: weight,
+                          numSets: last.sets.length || 3,
+                          targetMinReps: ex.target_min_reps,
+                          targetMaxReps: ex.target_max_reps,
+                          previous: {
+                            session_id: last.session_id,
+                            workout_date: last.workout_date,
+                            weight_used: last.weight_used,
+                            location: last.location ?? null,
+                            sets: last.sets,
+                            total_reps: last.total_reps,
+                            last_set_reps: last.last_set_reps,
+                            volume_load: last.volume_load ?? last.weight_used * last.total_reps,
+                            estimated_1rm: last.estimated_1rm ?? 0,
+                          },
+                        })
+                      : null;
                     return (
                       <button
                         key={ex.id}
@@ -414,19 +457,29 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           {last && (
                             <p className="text-xs text-tracker-textDim mt-0.5 font-mono-numbers">
                               {last.sets.map((s) => s.repetitions).join(' · ')}
+                              {last.location ? ` · ${last.location}` : ''}
                               <span className="ml-2 opacity-70">{formatDaysAgo(last.workout_date)}</span>
                             </p>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-3 shrink-0 font-mono-numbers">
+                        <div className="flex items-center gap-2.5 shrink-0 font-mono-numbers">
                           <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.06] text-xs font-semibold text-tracker-textMuted whitespace-nowrap">
-                            {weight} kg
+                            {formatWeight(weight)} kg
                           </span>
-                          {last ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#22E58B]/12 border border-[#22E58B]/25 text-xs font-bold text-[#22E58B] whitespace-nowrap">
+                          {smartTarget ? (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap ${
+                                smartTarget.mode === 'level_up'
+                                  ? 'bg-tracker-accent/15 border-tracker-accent/35 text-tracker-accent'
+                                  : 'bg-[#22E58B]/12 border-[#22E58B]/25 text-[#22E58B]'
+                              }`}
+                              title={smartTarget.detail}
+                            >
                               <ArrowUpRight className="w-3.5 h-3.5" />
-                              {last.total_reps + 1}+ reps
+                              {smartTarget.mode === 'level_up' && smartTarget.suggested_next_weight
+                                ? `Try ${formatWeight(smartTarget.suggested_next_weight)} kg`
+                                : `${last!.total_reps + 1}+ reps`}
                             </span>
                           ) : (
                             <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] text-xs font-medium text-tracker-textDim whitespace-nowrap">
@@ -486,13 +539,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 )}
               </div>
               <div className="flex items-baseline gap-2.5 pt-1">
-                <span className="font-display text-5xl font-extrabold text-tracker-text font-mono-numbers tracking-[-0.04em] leading-none">
-                  {stats.total_repetitions.toLocaleString()}
+                <span className="font-display text-4xl sm:text-5xl font-extrabold text-tracker-text font-mono-numbers tracking-[-0.04em] leading-none">
+                  {stats.total_volume && stats.total_volume > 0
+                    ? Math.round(stats.total_volume).toLocaleString()
+                    : stats.total_repetitions.toLocaleString()}
                 </span>
-                <span className="text-sm font-semibold text-tracker-textMuted">reps</span>
+                <span className="text-sm font-semibold text-tracker-textMuted">
+                  {stats.total_volume && stats.total_volume > 0 ? 'kg' : 'reps'}
+                </span>
               </div>
               <p className="text-xs text-tracker-textDim font-mono-numbers">
-                {stats.total_workouts} {stats.total_workouts === 1 ? 'session' : 'sessions'}
+                {stats.total_repetitions.toLocaleString()} reps · {stats.total_workouts}{' '}
+                {stats.total_workouts === 1 ? 'session' : 'sessions'}
               </p>
             </div>
 
@@ -566,31 +624,52 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* LEFT (7 cols): Rep Volume Progression + Muscle Distribution */}
         <div className="xl:col-span-7 space-y-6">
-          {/* Rep Volume Chart */}
+          {/* Volume & Rep Curve */}
           <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-base font-bold text-tracker-text">
-                Rep Volume
+                {trendMetric === 'total_volume' ? 'Training Volume (kg)' : 'Rep Volume'}
               </h2>
-              <div className="flex items-center gap-1 bg-[#0F1117] p-1 rounded-lg border border-white/[0.06]">
-                {([
-                  { key: '7', label: '7S' },
-                  { key: '15', label: '15S' },
-                  { key: 'all', label: 'All' },
-                ] as const).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => setTrendWindow(opt.key)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
-                      trendWindow === opt.key
-                        ? 'bg-tracker-surfaceLight text-tracker-text'
-                        : 'text-tracker-textDim hover:text-tracker-textMuted'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 bg-[#0F1117] p-1 rounded-lg border border-white/[0.06]">
+                  {([
+                    { key: 'total_volume', label: 'Volume' },
+                    { key: 'total_reps', label: 'Reps' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setTrendMetric(opt.key)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        trendMetric === opt.key
+                          ? 'bg-tracker-accent text-tracker-accentText font-bold'
+                          : 'text-tracker-textDim hover:text-tracker-textMuted'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1 bg-[#0F1117] p-1 rounded-lg border border-white/[0.06]">
+                  {([
+                    { key: '7', label: '7S' },
+                    { key: '15', label: '15S' },
+                    { key: 'all', label: 'All' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setTrendWindow(opt.key)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        trendWindow === opt.key
+                          ? 'bg-tracker-surfaceLight text-tracker-text'
+                          : 'text-tracker-textDim hover:text-tracker-textMuted'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -599,7 +678,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
                     data={chartData}
-                    margin={{ top: 12, right: 20, left: -18, bottom: 4 }}
+                    margin={{ top: 12, right: 20, left: -12, bottom: 4 }}
                   >
                     <defs>
                       <linearGradient id="emberVolumeGrad" x1="0" y1="0" x2="0" y2="1">
@@ -612,13 +691,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       stroke="rgba(255,255,255,0.05)"
                       vertical={false}
                     />
-                    {avgSessionReps > 0 && chartData.length > 1 && (
+                    {avgSessionValue > 0 && chartData.length > 1 && (
                       <ReferenceLine
-                        y={avgSessionReps}
+                        y={avgSessionValue}
                         stroke="rgba(255,255,255,0.18)"
                         strokeDasharray="4 4"
                         label={{
-                          value: `Avg ${avgSessionReps}`,
+                          value: `Avg ${avgSessionValue.toLocaleString()}`,
                           position: 'insideTopRight',
                           fill: colors.textDim,
                           fontSize: 10,
@@ -639,10 +718,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       axisLine={false}
                       tickLine={false}
                     />
-                    <Tooltip content={<ChartTooltip colors={colors} />} />
+                    <Tooltip content={<ChartTooltip colors={colors} metric={trendMetric} />} />
                     <Area
                       type="monotone"
-                      dataKey="total_reps"
+                      dataKey={trendMetric}
                       stroke={colors.accent}
                       strokeWidth={2.5}
                       fillOpacity={1}
@@ -820,8 +899,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     .join(' · ');
                   const isAtPeak =
                     ex.last_performance &&
-                    ex.personal_record_reps &&
-                    ex.last_performance.total_reps >= ex.personal_record_reps;
+                    ((ex.personal_record_e1rm &&
+                      ex.last_performance.estimated_1rm &&
+                      ex.last_performance.estimated_1rm >= ex.personal_record_e1rm) ||
+                      (ex.personal_record_reps &&
+                        ex.last_performance.total_reps >= ex.personal_record_reps));
 
                   return (
                     <button
@@ -839,7 +921,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                             {ex.name}
                           </p>
                           <p className="text-[11px] text-tracker-textDim font-mono-numbers truncate">
-                            <span className="whitespace-nowrap">{weight} kg</span>
+                            <span className="whitespace-nowrap">{formatWeight(weight)} kg</span>
                             {setsStr ? ` · ${setsStr}` : ''}
                           </p>
                         </div>
@@ -852,7 +934,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           </span>
                         )}
                         <span className="text-sm font-bold text-tracker-text whitespace-nowrap">
-                          {ex.personal_record_reps} reps
+                          {ex.personal_record_e1rm && ex.personal_record_e1rm > 0
+                            ? `${formatWeight(ex.personal_record_e1rm)} kg 1RM`
+                            : `${ex.personal_record_reps} reps`}
                         </span>
                       </div>
                     </button>
@@ -891,10 +975,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.025] -mx-2 px-2 rounded-lg transition-colors"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[13px] font-semibold text-tracker-text">
                             {session.workout_type}
                           </span>
+                          {session.location && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-tracker-accent bg-tracker-accent/12 px-1.5 py-0.5 rounded">
+                              <MapPin className="w-2.5 h-2.5" />
+                              {session.location}
+                            </span>
+                          )}
                           {!isRest && session.duration_minutes ? (
                             <span className="inline-flex items-center gap-1 text-[11px] text-tracker-textDim font-mono-numbers">
                               <Clock className="w-3 h-3" />
@@ -913,10 +1003,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         ) : (
                           <div className="text-right font-mono-numbers">
                             <p className="text-[13px] font-bold text-tracker-text whitespace-nowrap">
-                              {session.total_reps || 0} reps
+                              {session.total_volume && session.total_volume > 0
+                                ? `${session.total_volume.toLocaleString()} kg`
+                                : `${session.total_reps || 0} reps`}
                             </p>
                             <p className="text-[11px] text-tracker-textDim whitespace-nowrap">
-                              {session.total_exercises || 0} ex · {session.total_sets || 0} sets
+                              {session.total_reps || 0} reps · {session.total_sets || 0} sets
                             </p>
                           </div>
                         )}
