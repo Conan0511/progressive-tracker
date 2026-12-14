@@ -66,23 +66,25 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-tracker-bg text-tracker-text flex flex-col md:flex-row antialiased">
-      {/* Sidebar Navigation (Desktop) */}
-      <Sidebar
+    <div className="min-h-screen bg-tracker-bg text-tracker-text flex flex-col antialiased">
+      {/* Top Header with Brand Logo on Top-Left */}
+      <Header
         currentTab={currentTab}
-        onSelectTab={setCurrentTab}
+        onStartWorkout={() => handleStartWorkout()}
+        onNavigateHome={() => setCurrentTab('dashboard')}
         isWorkoutInProgress={isWorkoutActive}
       />
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <Header
+      {/* Body Layout: Floating Oval Sidebar + Main Content */}
+      <div className="flex-1 flex flex-col md:flex-row min-w-0">
+        {/* Sidebar Navigation (Desktop) */}
+        <Sidebar
           currentTab={currentTab}
-          onStartWorkout={() => handleStartWorkout()}
+          onSelectTab={setCurrentTab}
           isWorkoutInProgress={isWorkoutActive}
         />
 
-        <main className="flex-1 px-4 py-5 sm:px-6 lg:px-8 sm:py-6 pb-24 md:pb-10 w-full max-w-[1680px] mx-auto">
+        <main className="flex-1 px-4 py-5 sm:px-6 lg:px-8 sm:py-6 pb-24 md:pb-10 w-full max-w-[1680px] mx-auto min-w-0">
           {currentTab === 'dashboard' && (
             <DashboardPage
               onStartWorkout={handleStartWorkout}
@@ -135,14 +137,14 @@ export default function App() {
             />
           )}
         </main>
-
-        {/* Mobile Bottom Navigation */}
-        <MobileNav
-          currentTab={currentTab}
-          onSelectTab={setCurrentTab}
-          isWorkoutInProgress={isWorkoutActive}
-        />
       </div>
+
+      {/* Mobile Bottom Navigation */}
+      <MobileNav
+        currentTab={currentTab}
+        onSelectTab={setCurrentTab}
+        isWorkoutInProgress={isWorkoutActive}
+      />
 
       {/* Global Workout Detail Modal */}
       {selectedSessionForModal && (

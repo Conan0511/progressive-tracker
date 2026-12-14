@@ -60,32 +60,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="Primary navigation"
         className={`
           floating-sidebar-pill
-          fixed left-4 top-1/2 -translate-y-1/2 z-40 max-h-[calc(100vh-2rem)]
+          fixed left-4 top-1/2 -translate-y-1/2 z-40 max-h-[calc(100vh-5rem)]
           flex flex-col overflow-hidden p-2.5 rounded-[30px] backdrop-blur-2xl
           transition-[width,box-shadow,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]
           ${isExpanded ? 'w-[236px]' : 'w-[60px]'}
         `}
       >
-        {/* Brand Emblem */}
-        <div className="shrink-0 flex items-center gap-3 mb-2">
-          <div className="sidebar-brand-orb w-10 h-10 shrink-0 rounded-full flex items-center justify-center text-tracker-accent">
-            <Dumbbell className="w-4 h-4" />
-          </div>
-          <div
-            className={`
-              whitespace-nowrap transition-all duration-200
-              ${isExpanded ? 'opacity-100 translate-x-0 delay-75' : 'opacity-0 -translate-x-2 pointer-events-none'}
-            `}
-          >
-            <span className="block font-display text-sm font-bold text-tracker-text leading-tight tracking-tight">
-              OVERLOAD
-            </span>
-            <p className="text-[11px] text-tracker-textDim mt-0.5">
-              Strength Log
-            </p>
-          </div>
-        </div>
-
         {/* Navigation links */}
         <nav className="flex-1 space-y-1.5 overflow-y-auto overflow-x-hidden">
           {navItems.map((item) => {

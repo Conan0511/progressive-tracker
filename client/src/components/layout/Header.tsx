@@ -8,12 +8,14 @@ import { useAuth } from '../../context/AuthContext';
 interface HeaderProps {
   currentTab: NavItemKey;
   onStartWorkout: () => void;
+  onNavigateHome?: () => void;
   isWorkoutInProgress?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   currentTab,
   onStartWorkout,
+  onNavigateHome,
   isWorkoutInProgress,
 }) => {
   const { theme, setTheme } = useTheme();
@@ -51,17 +53,35 @@ export const Header: React.FC<HeaderProps> = ({
     currentTab !== 'workout-session' && (currentTab !== 'dashboard' || isWorkoutInProgress);
 
   return (
-    <header className="sticky top-0 z-30 h-14 shrink-0 header-glass backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="md:hidden w-7 h-7 rounded-full bg-tracker-surfaceLight flex items-center justify-center text-tracker-accent shrink-0">
-          <Dumbbell className="w-3.5 h-3.5" />
-        </div>
-        <div className="flex items-center gap-2.5 min-w-0 text-sm">
-          <span className="font-display font-bold tracking-tight text-tracker-text truncate">
+    <header className="sticky top-0 z-30 h-14 shrink-0 header-glass backdrop-blur-md pl-4 pr-4 sm:pr-6 lg:pr-8 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-4 min-w-0">
+        {/* Brand Logo pinned to top-left */}
+        <button
+          type="button"
+          onClick={onNavigateHome}
+          className="flex items-center gap-2.5 shrink-0 group text-left"
+          title="Go to Dashboard"
+        >
+          <div className="sidebar-brand-orb w-9 h-9 rounded-full flex items-center justify-center text-tracker-accent transition-transform duration-200 group-hover:scale-105">
+            <Dumbbell className="w-4 h-4" />
+          </div>
+          <div className="leading-none">
+            <span className="block font-display text-sm font-extrabold tracking-tight text-tracker-text">
+              OVERLOAD
+            </span>
+            <span className="hidden sm:block text-[10px] text-tracker-textDim mt-0.5 font-medium">
+              Strength Log
+            </span>
+          </div>
+        </button>
+
+        {/* Current View & Date */}
+        <div className="hidden sm:flex items-center gap-2 min-w-0 text-sm pl-2">
+          <span className="font-display font-semibold tracking-tight text-tracker-textMuted truncate">
             {getTabTitle(currentTab)}
           </span>
-          <span className="hidden sm:inline text-white/15">·</span>
-          <span className="hidden sm:inline text-xs text-tracker-textDim font-medium">
+          <span className="hidden md:inline text-white/15">·</span>
+          <span className="hidden md:inline text-xs text-tracker-textDim font-medium">
             {todayStr}
           </span>
         </div>
