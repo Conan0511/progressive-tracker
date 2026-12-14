@@ -1048,6 +1048,11 @@ var OverloadService = class {
 function isUniqueConstraintError(err) {
   return err?.code === "23505" || typeof err?.message === "string" && (err.message.includes("UNIQUE constraint failed") || err.message.includes("duplicate key value violates unique constraint"));
 }
+function parseWeight(value, fallback = 10) {
+  if (value === void 0 || value === null || value === "") return fallback;
+  const parsed = typeof value === "number" ? value : parseFloat(String(value));
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+}
 function createExercisesRouter(db) {
   const router = (0, import_express2.Router)();
   router.get("/", async (req, res) => {
@@ -1057,7 +1062,7 @@ function createExercisesRouter(db) {
       let query = `
         SELECT 
           e.*,
-          COUNT(DISTINCT el.id) as times_performed,
+          COUNT(DISTINCT CASE WHEN ws.id IS NOT NULL THEN el.id END) as times_performed,
           MAX(ws.workout_date) as last_performed_date
         FROM exercises e
         LEFT JOIN exercise_logs el ON el.exercise_id = e.id
@@ -1153,7 +1158,7 @@ function createExercisesRouter(db) {
       }
       const minReps = parseInt(target_min_reps, 10) || 8;
       const maxReps = parseInt(target_max_reps, 10) || 12;
-      const weight = parseFloat(default_weight) || 10;
+      const weight = parseWeight(default_weight, 10);
       if (minReps <= 0 || maxReps < minReps) {
         return res.status(400).json({ error: "Target max reps must be greater than or equal to min reps." });
       }
@@ -1181,7 +1186,10 @@ function createExercisesRouter(db) {
       }
       const minReps = parseInt(target_min_reps, 10) || 8;
       const maxReps = parseInt(target_max_reps, 10) || 12;
-      const weight = parseFloat(default_weight) || 10;
+      const weight = parseWeight(default_weight, 10);
+      if (minReps <= 0 || maxReps < minReps) {
+        return res.status(400).json({ error: "Target max reps must be greater than or equal to min reps." });
+      }
       const updated = await db.queryOne(
         `UPDATE exercises
          SET name = ?, muscle_group = ?, default_weight = ?, target_min_reps = ?, target_max_reps = ?, notes = ?
@@ -1503,6 +1511,11 @@ function createScheduleRouter(db) {
 
 // server/src/routes/workouts.ts
 var import_express5 = require("express");
+function parseWeight2(value, fallback = 10) {
+  if (value === void 0 || value === null || value === "") return fallback;
+  const parsed = typeof value === "number" ? value : parseFloat(String(value));
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+}
 function createWorkoutsRouter(db) {
   const router = (0, import_express5.Router)();
   router.get("/", async (req, res) => {
@@ -1672,7 +1685,7 @@ function createWorkoutsRouter(db) {
         db,
         userId,
         Number(exercise_id),
-        parseFloat(weight_used) || 10,
+        parseWeight2(weight_used, 10),
         sets || [],
         session_id ? Number(session_id) : void 0
       );
@@ -1731,7 +1744,7 @@ function createWorkoutsRouter(db) {
               [
                 sessionId,
                 elog.exercise_id,
-                parseFloat(elog.weight_used) || 10,
+                parseWeight2(elog.weight_used, 10),
                 elog.exercise_order || idx + 1,
                 elog.notes || null
               ]
@@ -1811,7 +1824,7 @@ function createWorkoutsRouter(db) {
               [
                 id,
                 elog.exercise_id,
-                parseFloat(elog.weight_used) || 10,
+                parseWeight2(elog.weight_used, 10),
                 elog.exercise_order || idx + 1,
                 elog.notes || null
               ]
@@ -1962,7 +1975,7 @@ function createStatsRouter(db) {
         }
       }
       const exercisesAll = await db.queryAll(
-        `SELECT e.*, COUNT(DISTINCT el.id) as times_performed
+        `SELECT e.*, COUNT(DISTINCT CASE WHEN ws.id IS NOT NULL THEN el.id END) as times_performed
          FROM exercises e
          LEFT JOIN exercise_logs el ON el.exercise_id = e.id
          LEFT JOIN workout_sessions ws ON el.session_id = ws.id AND ws.status = 'completed' AND ws.user_id = ?
@@ -2495,7 +2508,7 @@ function createSettingsRouter(db) {
           `"${r.status || ""}"`,
           `"${(r.exercise_name || "").replace(/"/g, '""')}"`,
           `"${r.muscle_group || ""}"`,
-          r.weight_used || "",
+          r.weight_used !== null && r.weight_used !== void 0 ? r.weight_used : "",
           r.set_number || "",
           r.repetitions !== null && r.repetitions !== void 0 ? r.repetitions : ""
         ];

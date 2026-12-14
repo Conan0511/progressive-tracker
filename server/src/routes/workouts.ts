@@ -3,6 +3,12 @@ import { DbClient } from '../db/types';
 import { OverloadService } from '../services/overloadService';
 import { getReqUserId } from '../services/authService';
 
+function parseWeight(value: unknown, fallback = 10.0): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const parsed = typeof value === 'number' ? value : parseFloat(String(value));
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+}
+
 export function createWorkoutsRouter(db: DbClient): Router {
   const router = Router();
 
@@ -196,7 +202,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
         db,
         userId,
         Number(exercise_id),
-        parseFloat(weight_used) || 10,
+        parseWeight(weight_used, 10.0),
         sets || [],
         session_id ? Number(session_id) : undefined
       );
@@ -264,7 +270,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
               [
                 sessionId,
                 elog.exercise_id,
-                parseFloat(elog.weight_used) || 10.0,
+                parseWeight(elog.weight_used, 10.0),
                 elog.exercise_order || idx + 1,
                 elog.notes || null,
               ]
@@ -356,7 +362,7 @@ export function createWorkoutsRouter(db: DbClient): Router {
               [
                 id,
                 elog.exercise_id,
-                parseFloat(elog.weight_used) || 10.0,
+                parseWeight(elog.weight_used, 10.0),
                 elog.exercise_order || idx + 1,
                 elog.notes || null,
               ]

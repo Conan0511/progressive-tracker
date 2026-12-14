@@ -232,7 +232,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   );
 
   // Exercises shown inside the Hero Mission Deck (with split tabs)
-  const splitTabs = ['Up Next', ...templates.map((t) => t.name), 'All'];
+  const otherTemplateTabs = templates
+    .map((t) => t.name)
+    .filter((name) => name.toLowerCase() !== primaryTarget.workout_type.toLowerCase());
+  const splitTabs = ['Up Next', ...otherTemplateTabs, 'All'];
   const visibleExercises: Exercise[] = (() => {
     if (selectedSplitTab === 'All') return exercise_snapshots;
     const tpl =
@@ -581,7 +584,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {/* Compact Tactile Rotation Strip inside Hero Right */}
             <div className="rounded-xl bg-[#0F1117]/75 border border-white/[0.06] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="type-kicker text-tracker-textDim">6-Day Rotation</span>
+                <span className="type-kicker text-tracker-textDim">
+                  {schedule_cycle.length}-Day Rotation
+                </span>
                 <button
                   type="button"
                   onClick={onNavigateToSchedule}
@@ -606,7 +611,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     >
                       <div className="flex items-center justify-between text-[10px] font-mono-numbers">
                         <span className={isNext ? 'text-tracker-accent font-bold' : 'text-tracker-textDim'}>
-                          0{item.cycle_order}
+                          {String(item.cycle_order).padStart(2, '0')}
                         </span>
                         {isNext && <span className="w-1.5 h-1.5 rounded-full bg-tracker-accent" />}
                       </div>

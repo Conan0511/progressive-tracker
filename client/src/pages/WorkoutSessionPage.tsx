@@ -538,30 +538,45 @@ export const WorkoutSessionPage: React.FC<WorkoutSessionPageProps> = ({
   };
 
   const addSet = (exerciseIdx: number) => {
-    const updated = [...exercises];
-    const ex = updated[exerciseIdx];
-    const newSetNum = ex.sets.length + 1;
-    const prevSet = ex.previous_sets?.find((ps) => ps.set_number === newSetNum);
-    ex.sets.push({
-      set_number: newSetNum,
-      repetitions: '',
-      previous_reps: prevSet ? prevSet.repetitions : undefined,
-      completed: false,
-    });
-    ex.collapsed = false;
-    setExercises(updated);
+    setExercises((prevList) =>
+      prevList.map((ex, idx) => {
+        if (idx !== exerciseIdx) return ex;
+        const newSetNum = ex.sets.length + 1;
+        const withNewSet: ActiveExercise = {
+          ...ex,
+          collapsed: false,
+          sets: [
+            ...ex.sets,
+            {
+              set_number: newSetNum,
+              repetitions: '',
+              previous_reps: undefined,
+              completed: false,
+            },
+          ],
+        };
+        return {
+          ...withNewSet,
+          sets: syncReferenceSetsForWeight(withNewSet, ex.weight_used),
+        };
+      })
+    );
   };
 
   const removeSet = (exerciseIdx: number, setIdx: number) => {
-    const updated = [...exercises];
-    if (updated[exerciseIdx].sets.length <= 1) return;
-    updated[exerciseIdx].sets.splice(setIdx, 1);
-    updated[exerciseIdx].sets.forEach((s, idx) => {
-      s.set_number = idx + 1;
-      const prevSet = updated[exerciseIdx].previous_sets?.find((ps) => ps.set_number === idx + 1);
-      s.previous_reps = prevSet ? prevSet.repetitions : undefined;
-    });
-    setExercises(updated);
+    setExercises((prevList) =>
+      prevList.map((ex, idx) => {
+        if (idx !== exerciseIdx || ex.sets.length <= 1) return ex;
+        const remainingSets = ex.sets
+          .filter((_, sIdx) => sIdx !== setIdx)
+          .map((s, newIdx) => ({ ...s, set_number: newIdx + 1 }));
+        const updatedEx: ActiveExercise = { ...ex, sets: remainingSets };
+        return {
+          ...updatedEx,
+          sets: syncReferenceSetsForWeight(updatedEx, ex.weight_used),
+        };
+      })
+    );
   };
 
   const toggleSkip = (exerciseIdx: number) => {
@@ -853,7 +868,7 @@ export const WorkoutSessionPage: React.FC<WorkoutSessionPageProps> = ({
     );
   }
 
-  const RoutineSwitcherBar = () => (
+  const routineSwitcherBar = (
     <div className="bg-tracker-surface border border-tracker-border/80 rounded-2xl p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -997,7 +1012,7 @@ export const WorkoutSessionPage: React.FC<WorkoutSessionPageProps> = ({
   if (workoutType.toLowerCase() === 'rest') {
     return (
       <div className="max-w-3xl mx-auto py-4 space-y-5">
-        <RoutineSwitcherBar />
+        {routineSwitcherBar}
 
         <Card className="text-center p-8 space-y-4">
           <div className="w-16 h-16 rounded-2xl bg-purple-950/40 border border-purple-800/40 text-purple-300 mx-auto flex items-center justify-center">
@@ -1217,7 +1232,7 @@ export const WorkoutSessionPage: React.FC<WorkoutSessionPageProps> = ({
       )}
 
       {/* Flexible Split Switcher & Optional Date */}
-      <RoutineSwitcherBar />
+      {routineSwitcherBar}
 
       {validationError && (
         <div className="p-3.5 rounded-xl bg-red-950/40 border border-red-700/50 text-red-300 text-xs flex items-center gap-2">

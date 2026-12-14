@@ -308,7 +308,7 @@ export function createSettingsRouter(db: DbClient): Router {
           `"${r.status || ''}"`,
           `"${(r.exercise_name || '').replace(/"/g, '""')}"`,
           `"${r.muscle_group || ''}"`,
-          r.weight_used || '',
+          r.weight_used !== null && r.weight_used !== undefined ? r.weight_used : '',
           r.set_number || '',
           r.repetitions !== null && r.repetitions !== undefined ? r.repetitions : '',
         ];

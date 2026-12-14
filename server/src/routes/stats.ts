@@ -140,7 +140,7 @@ export function createStatsRouter(db: DbClient): Router {
 
       // Personal records & Exercise snapshots
       const exercisesAll = await db.queryAll<any>(
-        `SELECT e.*, COUNT(DISTINCT el.id) as times_performed
+        `SELECT e.*, COUNT(DISTINCT CASE WHEN ws.id IS NOT NULL THEN el.id END) as times_performed
          FROM exercises e
          LEFT JOIN exercise_logs el ON el.exercise_id = e.id
          LEFT JOIN workout_sessions ws ON el.session_id = ws.id AND ws.status = 'completed' AND ws.user_id = ?

@@ -9,6 +9,7 @@ import {
   WorkoutTemplate,
 } from '../types';
 import { localStore } from './localStore';
+import { getLocalDateString } from '../utils/date';
 
 const envApiUrl = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL;
 const API_BASE = envApiUrl ? envApiUrl.replace(/\/$/, '') : '/api';
@@ -470,7 +471,7 @@ export const api = {
       if (!res.ok) throw new Error('Failed to export JSON backup.');
       const text = await res.text();
       triggerFileDownload(
-        `progressive_tracker_export_${new Date().toISOString().slice(0, 10)}.json`,
+        `progressive_tracker_export_${getLocalDateString()}.json`,
         text,
         'application/json'
       );
@@ -486,7 +487,7 @@ export const api = {
       if (!res.ok) throw new Error('Failed to export CSV history.');
       const text = await res.text();
       triggerFileDownload(
-        `workout_history_${new Date().toISOString().slice(0, 10)}.csv`,
+        `workout_history_${getLocalDateString()}.csv`,
         text,
         'text/csv;charset=utf-8;'
       );

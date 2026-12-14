@@ -118,6 +118,11 @@ export const ExercisesPage: React.FC<ExercisesPageProps> = ({ onViewExerciseProg
       return;
     }
 
+    if (formData.target_min_reps <= 0 || formData.target_max_reps < formData.target_min_reps) {
+      setErrorMsg('Target max reps must be greater than or equal to min reps.');
+      return;
+    }
+
     try {
       if (editingExercise) {
         await api.updateExercise(editingExercise.id, formData);
@@ -418,10 +423,16 @@ export const ExercisesPage: React.FC<ExercisesPageProps> = ({ onViewExerciseProg
               <input
                 type="number"
                 step="0.5"
-                min="1"
+                min="0"
                 required
                 value={formData.default_weight}
-                onChange={(e) => setFormData({ ...formData, default_weight: parseFloat(e.target.value) || 0 })}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setFormData({
+                    ...formData,
+                    default_weight: raw === '' ? 0 : Math.max(0, parseFloat(raw) || 0),
+                  });
+                }}
                 className="w-full bg-tracker-bg border border-tracker-border rounded-xl px-3 py-2 text-xs text-tracker-text font-mono-numbers focus:outline-none focus:border-tracker-accent"
               />
             </div>

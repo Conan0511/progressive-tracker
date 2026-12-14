@@ -12,6 +12,12 @@ function isUniqueConstraintError(err: any): boolean {
   );
 }
 
+function parseWeight(value: unknown, fallback = 10.0): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const parsed = typeof value === 'number' ? value : parseFloat(String(value));
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+}
+
 export function createExercisesRouter(db: DbClient): Router {
   const router = Router();
 
@@ -23,7 +29,7 @@ export function createExercisesRouter(db: DbClient): Router {
       let query = `
         SELECT 
           e.*,
-          COUNT(DISTINCT el.id) as times_performed,
+          COUNT(DISTINCT CASE WHEN ws.id IS NOT NULL THEN el.id END) as times_performed,
           MAX(ws.workout_date) as last_performed_date
         FROM exercises e
         LEFT JOIN exercise_logs el ON el.exercise_id = e.id
@@ -142,7 +148,7 @@ export function createExercisesRouter(db: DbClient): Router {
 
       const minReps = parseInt(target_min_reps, 10) || 8;
       const maxReps = parseInt(target_max_reps, 10) || 12;
-      const weight = parseFloat(default_weight) || 10.0;
+      const weight = parseWeight(default_weight, 10.0);
 
       if (minReps <= 0 || maxReps < minReps) {
         return res
@@ -179,7 +185,13 @@ export function createExercisesRouter(db: DbClient): Router {
 
       const minReps = parseInt(target_min_reps, 10) || 8;
       const maxReps = parseInt(target_max_reps, 10) || 12;
-      const weight = parseFloat(default_weight) || 10.0;
+      const weight = parseWeight(default_weight, 10.0);
+
+      if (minReps <= 0 || maxReps < minReps) {
+        return res
+          .status(400)
+          .json({ error: 'Target max reps must be greater than or equal to min reps.' });
+      }
 
       const updated = await db.queryOne<any>(
         `UPDATE exercises

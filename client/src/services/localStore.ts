@@ -24,6 +24,12 @@ import {
 
 const STORAGE_KEY = 'progressive_tracker_store_v1';
 
+function parseWeight(value: unknown, fallback = 10): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const parsed = typeof value === 'number' ? value : parseFloat(String(value));
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : fallback;
+}
+
 interface StoredTemplateExercise {
   template_id: number;
   exercise_id: number;
@@ -555,25 +561,51 @@ export const localStore = {
       });
 
     const recentSessions = sortSessionsDesc(state.workout_sessions)
-      .slice(0, 5)
+      .slice(0, 14)
       .map(s => summarizeSession(state, s));
 
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const past7Days = [];
-    for (let i = 6; i >= 0; i--) {
+    const past14Dates: { day: string; date: string }[] = [];
+    for (let i = 13; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const dStr = getLocalDateString(d);
-      const sessionForDay = sortSessionsDesc(
-        state.workout_sessions.filter(ws => ws.workout_date === dStr)
-      )[0];
-      past7Days.push({
-        day: dayNames[d.getDay()],
-        date: dStr,
-        has_workout: !!sessionForDay,
-        workout_type: sessionForDay?.workout_type,
-        status: sessionForDay?.status,
-      });
+      past14Dates.push({ day: dayNames[d.getDay()], date: getLocalDateString(d) });
+    }
+
+    const sessionByDate = new Map<string, { workout_type: string; status: SessionStatus }>();
+    for (const s of sortSessionsDesc(activeSessions).slice(0, 120)) {
+      if (!sessionByDate.has(s.workout_date)) {
+        sessionByDate.set(s.workout_date, { workout_type: s.workout_type, status: s.status });
+      }
+    }
+
+    const consistencyList: {
+      day: string;
+      date: string;
+      has_workout: boolean;
+      workout_type?: string;
+      status?: SessionStatus;
+    }[] = past14Dates.map(({ day, date }) => {
+      const match = sessionByDate.get(date);
+      return {
+        day,
+        date,
+        has_workout: Boolean(match),
+        workout_type: match?.workout_type,
+        status: match?.status,
+      };
+    });
+
+    for (const [date, info] of sessionByDate.entries()) {
+      if (!past14Dates.some(d => d.date === date)) {
+        consistencyList.push({
+          day: '',
+          date,
+          has_workout: true,
+          workout_type: info.workout_type,
+          status: info.status,
+        });
+      }
     }
 
     const sixMonthsAgo = new Date();
@@ -655,7 +687,7 @@ export const localStore = {
       templates,
       exercise_snapshots: exerciseSnapshots,
       recent_sessions: recentSessions,
-      weekly_consistency: past7Days,
+      weekly_consistency: consistencyList,
       monthly_volume: monthlyVolume,
       recent_rep_trends: recentRepTrends,
     };
@@ -974,7 +1006,7 @@ export const localStore = {
 
     const minReps = Number(data.target_min_reps) || 8;
     const maxReps = Number(data.target_max_reps) || 12;
-    const weight = Number(data.default_weight) || 10;
+    const weight = parseWeight(data.default_weight, 10);
 
     if (minReps <= 0 || maxReps < minReps) {
       throw new Error('Target max reps must be greater than or equal to min reps.');
@@ -1003,13 +1035,24 @@ export const localStore = {
     const idx = state.exercises.findIndex(e => e.id === id);
     if (idx === -1) throw new Error('Exercise not found.');
 
+    const trimmedName = data.name.trim();
+    if (state.exercises.some(e => e.id !== id && e.name.toLowerCase() === trimmedName.toLowerCase())) {
+      throw new Error('An exercise with this name already exists.');
+    }
+
+    const minReps = Number(data.target_min_reps) || 8;
+    const maxReps = Number(data.target_max_reps) || 12;
+    if (minReps <= 0 || maxReps < minReps) {
+      throw new Error('Target max reps must be greater than or equal to min reps.');
+    }
+
     state.exercises[idx] = {
       ...state.exercises[idx],
-      name: data.name.trim(),
+      name: trimmedName,
       muscle_group: data.muscle_group as MuscleGroup,
-      default_weight: Number(data.default_weight) || 10,
-      target_min_reps: Number(data.target_min_reps) || 8,
-      target_max_reps: Number(data.target_max_reps) || 12,
+      default_weight: parseWeight(data.default_weight, 10),
+      target_min_reps: minReps,
+      target_max_reps: maxReps,
       notes: data.notes ? data.notes.trim() : null,
     };
     saveState(state);
@@ -1135,7 +1178,7 @@ export const localStore = {
     return analyzeExercisePerformance(
       state,
       data.exercise_id,
-      Number(data.weight_used) || 10,
+      parseWeight(data.weight_used, 10),
       data.sets || [],
       data.session_id
     );
@@ -1173,7 +1216,7 @@ export const localStore = {
           id: exLogId,
           session_id: sessionId,
           exercise_id: elog.exercise_id,
-          weight_used: parseFloat(elog.weight_used) || 10,
+          weight_used: parseWeight(elog.weight_used, 10),
           exercise_order: elog.exercise_order || idx + 1,
           notes: elog.notes || null,
         });
@@ -1230,7 +1273,7 @@ export const localStore = {
           id: exLogId,
           session_id: id,
           exercise_id: elog.exercise_id,
-          weight_used: parseFloat(elog.weight_used) || 10,
+          weight_used: parseWeight(elog.weight_used, 10),
           exercise_order: elog.exercise_order || eIdx + 1,
           notes: elog.notes || null,
         });
