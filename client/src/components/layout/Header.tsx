@@ -51,27 +51,27 @@ export const Header: React.FC<HeaderProps> = ({
     currentTab !== 'workout-session' && (currentTab !== 'dashboard' || isWorkoutInProgress);
 
   return (
-    <header className="sticky top-0 z-30 h-14 shrink-0 bg-tracker-bg/85 backdrop-blur-md border-b border-white/[0.06] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+    <header className="sticky top-0 z-30 h-14 shrink-0 header-glass backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="md:hidden w-7 h-7 rounded-lg bg-tracker-surfaceLight border border-white/10 flex items-center justify-center text-tracker-accent shrink-0">
+        <div className="md:hidden w-7 h-7 rounded-full bg-tracker-surfaceLight flex items-center justify-center text-tracker-accent shrink-0">
           <Dumbbell className="w-3.5 h-3.5" />
         </div>
         <div className="flex items-center gap-2.5 min-w-0 text-sm">
           <span className="font-display font-bold tracking-tight text-tracker-text truncate">
             {getTabTitle(currentTab)}
           </span>
-          <span className="hidden sm:inline text-white/15">/</span>
+          <span className="hidden sm:inline text-white/15">·</span>
           <span className="hidden sm:inline text-xs text-tracker-textDim font-medium">
             {todayStr}
           </span>
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         <button
           onClick={cycleTheme}
           title={`Switch theme (Next: ${nextThemeDef.name})`}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-tracker-surface border border-white/[0.08] text-xs font-medium text-tracker-textMuted hover:text-tracker-text hover:bg-tracker-surfaceLight transition-colors"
+          className="flex items-center gap-2 px-3 py-1.5 rounded-full header-chip text-xs font-medium text-tracker-textMuted hover:text-tracker-text hover:bg-tracker-surfaceLight transition-colors"
         >
           <span
             className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
@@ -85,14 +85,15 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onStartWorkout}
             size="sm"
             icon={<Play className="w-3 h-3 fill-current" />}
+            className="!rounded-full"
           >
             {isWorkoutInProgress ? 'Resume Session' : 'Start Workout'}
           </Button>
         )}
 
         {user && (
-          <div className="flex items-center gap-1.5 pl-1 border-l border-white/[0.08]">
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-tracker-surface border border-white/[0.08] text-xs font-medium text-tracker-text">
+          <div className="flex items-center gap-1.5">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full header-chip text-xs font-medium text-tracker-text">
               <User className="w-3.5 h-3.5 text-tracker-accent" />
               <span className="max-w-[110px] truncate">{user.username}</span>
             </span>
@@ -100,7 +101,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={() => void logout()}
               title="Sign out"
-              className="p-2 rounded-lg bg-tracker-surface border border-white/[0.08] text-tracker-textMuted hover:text-tracker-text hover:bg-tracker-surfaceLight transition-colors"
+              className="p-2 rounded-full header-chip text-tracker-textMuted hover:text-tracker-text hover:bg-tracker-surfaceLight transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>

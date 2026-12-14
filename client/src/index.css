@@ -171,6 +171,38 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 40px -20px rgba(0, 0, 0, 0.8);
 }
 
+/* Borderless floating oval sidebar dock & header glass */
+.floating-sidebar-pill {
+  background-color: var(--tracker-surface);
+  background-color: color-mix(in srgb, var(--tracker-surface) 88%, transparent);
+  box-shadow:
+    0 20px 50px -12px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.floating-sidebar-pill[data-expanded="true"] {
+  background-color: var(--tracker-surface);
+  background-color: color-mix(in srgb, var(--tracker-surface) 95%, transparent);
+  box-shadow:
+    0 26px 64px -14px rgba(0, 0, 0, 0.88),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.sidebar-brand-orb,
+.sidebar-pill-active {
+  background-color: color-mix(in srgb, var(--tracker-accent) 16%, transparent);
+}
+
+.header-glass {
+  background-color: var(--tracker-bg);
+  background-color: color-mix(in srgb, var(--tracker-bg) 82%, transparent);
+}
+
+.header-chip {
+  background-color: var(--tracker-surface);
+  background-color: color-mix(in srgb, var(--tracker-surface) 82%, transparent);
+}
+
 /* Subtle scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
